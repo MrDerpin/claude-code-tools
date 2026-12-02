@@ -78,6 +78,20 @@ def describe(tool, ti):
     if tool.startswith("mcp__"): return "Using " + tool.split("__")[-1].replace("_", " ")
     return f"Using {tool}"
 
+def conductor_name_for(sid):
+    """Bob, Ted, George: the first name no live Conductor is using (an explicit non-generic CONDUCTOR_NAME wins)."""
+    env = os.environ.get("CONDUCTOR_NAME") or ""
+    try: names = (read_json(os.path.join(HOME, "config.json"), {}) or {}).get("conductor_names") or ["Bob", "Ted", "George"]
+    except Exception: names = ["Bob", "Ted", "George"]
+    if env and env in names: return env
+    taken = set()
+    sdir = os.path.join(STATE, "sessions")
+    for fn in os.listdir(sdir) if os.path.isdir(sdir) else []:
+        o = read_json(os.path.join(sdir, fn)) or {}
+        if o.get("id") != sid and o.get("role") == "conductor" and o.get("status") != "ended" and alive(o.get("pid") or 0):
+            taken.add(o.get("name"))
+    return next((n for n in names if n not in taken), env or "Conductor")
+
 def ensure_session(d, sid):
     path = os.path.join(STATE, "sessions", sid + ".json")
     s = read_json(path)
@@ -87,7 +101,7 @@ def ensure_session(d, sid):
          "rank": int(os.environ.get("CONDUCTOR_RANK") or (0 if role == "conductor" else 1)),
          "worker_id": os.environ.get("CONDUCTOR_WORKER"), "transcript": d.get("transcript_path"),
          "model": model_from_transcript(d.get("transcript_path")), "status": "idle", "activity": "", "activity_at": time.time(), "started_at": time.time()}
-    s["name"] = (os.environ.get("CONDUCTOR_NAME") or "Conductor") if role == "conductor" else (s["worker_id"] or "session")
+    s["name"] = conductor_name_for(sid) if role == "conductor" else (s["worker_id"] or "session")
     if s["worker_id"]:
         wp = os.path.join(STATE, "workers", s["worker_id"] + ".json")
         w = read_json(wp)
