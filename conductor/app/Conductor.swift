@@ -104,7 +104,10 @@ struct Snapshot {
     var conductorCount = 0
     var conductors: [Session] = []
     var maxWorkers = 6, maxConductors = 3, judgeWorkers = 0
-    var roles: [(String, String)] = []   // (role, hex color) of each Worker playbook, for the Activity legend
+    var roles: [(String, String)] = []
+    var judgeStatus = "idle", judgeWhat = "", judgeLast = ""
+    var judgeLastAt: Double?
+    var judgeList: [Worker] = []   // (role, hex color) of each Worker playbook, for the Activity legend
     /// Slots the Conductors can use: the Judge's hidden Workers take theirs off the top row.
     var visibleSlots: Int { max(0, maxWorkers - judgeWorkers) }
     var workers: [Worker] = []
@@ -164,6 +167,11 @@ final class Store: ObservableObject {
             s.conductors = ((j["conductors"] as? [J]) ?? []).map(Session.init)
             s.maxWorkers = j.i("max_workers") ?? 6; s.maxConductors = j.i("max_conductors") ?? 3
             s.judgeWorkers = j.i("judge_workers") ?? 0
+            if let jd = j["judge"] as? J {
+                s.judgeStatus = jd.s("status").isEmpty ? "idle" : jd.s("status"); s.judgeWhat = jd.s("what")
+                s.judgeLast = jd.s("last"); s.judgeLastAt = jd.d("last_at")
+                s.judgeList = ((jd["workers"] as? [J]) ?? []).map(Worker.init)
+            }
             s.roles = ((j["playbooks"] as? [J]) ?? []).filter { $0.s("id") != "triage" }.map { ($0.s("role"), $0.s("color")) }
             s.workers = ((j["workers"] as? [J]) ?? []).map(Worker.init)
             s.solo = ((j["solo"] as? [J]) ?? []).map(Session.init)
@@ -224,6 +232,7 @@ extension Color {
 }
 let conductorOrange = Color(hex: "#D97757")
 let forestGreen = Color(hex: "#228B22")
+let judgeGold = Color(hex: "#D4A72C")
 let idleGray = Color(hex: "#9AA0A6").opacity(0.45)
 let nsOrange = NSColor(srgbRed: 0xD9 / 255.0, green: 0x77 / 255.0, blue: 0x57 / 255.0, alpha: 1)
 
@@ -314,6 +323,7 @@ struct StatusPill: View {
         let (label, color): (String, Color) = {
             switch status {
             case "working": return ("Working", .green)
+            case "ruling": return ("Ruling", judgeGold)
             case "idle": return ("Idle", .secondary)
             case "waiting": return ("Needs you", .orange)
             case "starting": return ("Starting", .blue)
@@ -416,8 +426,9 @@ struct CapacityRow: View {
 /// (forest green = on, gray = finished), labelled, with a compact line per Worker underneath for Stop / Report.
 struct ConductorRow: View {
     @EnvironmentObject var store: Store
-    let c: Session?           // nil = Inbox (dropped files, learn runs)
+    let c: Session?           // nil = Inbox (dropped files, learn runs) or the Judge
     let workers: [Worker]
+    var judge = false
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 12) {
@@ -426,19 +437,28 @@ struct ConductorRow: View {
                     HStack(spacing: 10) {
                         if let c = c {
                             ClawdView(color: conductorOrange, px: 3.4, frame: (c.status == "working" && store.tick) ? 1 : 0)
+                        } else if judge {
+                            ClawdView(color: judgeGold, px: 3.4, frame: (store.snap.judgeStatus == "ruling" && store.tick) ? 1 : 0)
                         } else {
                             Image(systemName: "tray.and.arrow.down.fill").font(.title2).foregroundColor(.secondary).frame(width: 61)
                         }
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
-                                Text(c?.name ?? "Inbox").font(.headline)
+                                Text(judge ? "Judge" : (c?.name ?? "Inbox")).font(.headline)
                                 if let c = c { StatusPill(status: c.status) { store.act(["focus", c.id]) } }
+                                if judge { StatusPill(status: store.snap.judgeStatus == "ruling" ? "ruling" : "idle") }
                             }
                             if let c = c {
                                 Text(c.say.isEmpty ? c.activity : c.say).font(.callout).lineLimit(2)
                                 Text("\(c.model) · \(c.cwd)" + (c.share.map { " | " + String(format: "%.2f", $0) + "% usage" } ?? ""))
                                     .font(.caption).foregroundColor(.secondary).lineLimit(1)
                                     .help("Share of the current 5-hour session used by this Conductor and its Workers")
+                            } else if judge {
+                                let sj = store.snap
+                                Text(sj.judgeStatus == "ruling" ? sj.judgeWhat : (sj.judgeLast.isEmpty ? "No rulings yet" : "Last: " + sj.judgeLast))
+                                    .font(.callout).lineLimit(2)
+                                Text("Opus 5.5 · settles disputes, routes drops" + (sj.judgeLastAt.map { " · " + clock.string(from: Date(timeIntervalSince1970: $0)) } ?? ""))
+                                    .font(.caption).foregroundColor(.secondary).lineLimit(1)
                             } else {
                                 Text("Dropped files and style learning").font(.caption).foregroundColor(.secondary)
                             }
@@ -1016,6 +1036,7 @@ struct DashboardView: View {
                 Picker("", selection: $store.tab) { Text("Dashboard").tag(0); Text("Usage").tag(1); Text("Context").tag(2) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 330).frame(maxWidth: .infinity)
                 if store.tab == 1 { UsageView() } else if store.tab == 2 { StyleView() } else {
+                ConductorRow(c: nil, workers: store.snap.judgeList, judge: true)
                 CapacityRow()
                 DropZone()
 
@@ -1057,7 +1078,7 @@ struct DashboardView: View {
                         Card {
                             VStack(alignment: .leading, spacing: 6) {
                                 // legend: what each dot color means
-                                let legend: [(String, String)] = [("Conductor", "#D97757"), ("Judge", "#6B6B6B"), ("Your sessions", "#9AA0A6")] + s.roles
+                                let legend: [(String, String)] = [("Conductor", "#D97757"), ("Judge", "#D4A72C"), ("Your sessions", "#9AA0A6")] + s.roles
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 4) {
                                     ForEach(legend, id: \.0) { item in
                                         HStack(spacing: 5) {

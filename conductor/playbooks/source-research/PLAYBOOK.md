@@ -1,7 +1,7 @@
 ---
 role: Researcher
 model: sonnet
-color: "#E3B23C"
+color: "#E8A0F0"
 use_when: The main task needs background facts, figures, filings or recent news gathered and organized with citations, so the Conductor can write without breaking stride.
 ---
 # Researcher

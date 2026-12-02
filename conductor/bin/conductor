@@ -39,6 +39,7 @@ DEFAULTS = {
 # Same table as the Claude Usage tool, so the numbers match. Estimates at list price, not what a plan actually costs.
 PRICES = {"opus": (4.00, 20.00, 0.20), "sonnet": (2.00, 10.00, 0.10), "haiku": (0.10, 0.50, 0.01), "fable": (4.00, 20.00, 0.20)}
 CONDUCTOR_COLOR = "#D97757"
+JUDGE_COLOR = "#D4A72C"
 SOLO_COLOR = "#9AA0A6"
 MODEL_NAMES = {"opus": "Opus", "sonnet": "Sonnet", "haiku": "Haiku", "fable": "Fable"}
 
@@ -679,8 +680,15 @@ def cmd_decline(a):
     log_event("decline", f"{me.get('name') or 'A Conductor'} declined {r['id']}: {r['declined'][me.get('id') or '?']}", me.get("name") or "", CONDUCTOR_COLOR)
     print("Declined. If no Conductor gives a slot up, the Judge decides.")
 
+def judge_state(**kw):
+    """state/judge.json: what the Judge is doing (for its row on the dashboard)."""
+    p = os.path.join(d(), "judge.json")
+    j = read_json(p, {}) or {}
+    j.update(kw); write_json(p, j)
+
 def run_judge(r, candidates):
     """Hidden Opus session that settles the dispute. Its decision overrides every Conductor."""
+    judge_state(status="ruling", what=f"Deciding request {r['id']} from {r['from_name']}", since=time.time())
     def who(sid):
         say = (read_json(os.path.join(d("say"), sid + ".json"), {}) or {}).get("say")
         s = read_json(os.path.join(d("sessions"), sid + ".json"), {}) or {}
@@ -715,9 +723,12 @@ or
                              cwd=HOME, stdin=subprocess.DEVNULL).stdout
         text = (json.loads(out) or {}).get("result", "") if out.strip().startswith("{") else out
         m = re.search(r"\{.*\}", text, re.S)
-        return json.loads(m.group(0)) if m else {"decision": "deny", "reason": "The Judge gave no clear ruling."}
+        v = json.loads(m.group(0)) if m else {"decision": "deny", "reason": "The Judge gave no clear ruling."}
     except Exception as e:
-        return {"decision": "deny", "reason": f"The Judge couldn't run ({type(e).__name__})."}
+        v = {"decision": "deny", "reason": f"The Judge couldn't run ({type(e).__name__})."}
+    judge_state(status="idle", what="", last=f"{r['id']}: {v.get('decision', 'deny')}" +
+                (f" (took {v['take_from']})" if v.get("take_from") else "") + f". {v.get('reason', '')}", last_at=time.time())
+    return v
 
 def cmd__negotiate(a):
     """(internal) waits up to 30 s for a Conductor to yield, then asks the Judge; starts the Worker if granted."""
@@ -737,7 +748,7 @@ def cmd__negotiate(a):
             candidates = [w for w in live if w.get("parent") and w["parent"] != r["from"]]
             if not candidates:
                 r.update({"status": "granted", "decided_by": "a free slot", "reason": "The other Conductors' Workers finished."}); save_req(r); break
-            log_event("judge", f"No agreement on {rid} after 30 s. The Judge is deciding.", "Judge", "#6B6B6B")
+            log_event("judge", f"No agreement on {rid} after 30 s. The Judge is deciding.", "Judge", JUDGE_COLOR)
             v = run_judge(r, candidates)
             r = read_json(os.path.join(d("requests"), rid + ".json")) or r
             if r["status"] != "open": continue
@@ -745,10 +756,10 @@ def cmd__negotiate(a):
             if v.get("decision") == "grant" and take:
                 stop_worker(take, f"Stopped by the Judge to free a slot for {r['from_name']}: {v.get('reason', '')}"[:300])
                 r.update({"status": "granted", "decided_by": "Judge", "freed": take["id"], "reason": v.get("reason", "")})
-                log_event("judge", f"Judge: {take['id']}'s slot goes to {r['from_name']}. {v.get('reason', '')}", "Judge", "#6B6B6B")
+                log_event("judge", f"Judge: {take['id']}'s slot goes to {r['from_name']}. {v.get('reason', '')}", "Judge", JUDGE_COLOR)
             else:
                 r.update({"status": "denied", "decided_by": "Judge", "reason": v.get("reason", "")})
-                log_event("judge", f"Judge denied {r['from_name']}'s request: {v.get('reason', '')}", "Judge", "#6B6B6B")
+                log_event("judge", f"Judge denied {r['from_name']}'s request: {v.get('reason', '')}", "Judge", JUDGE_COLOR)
             save_req(r)
             if r["status"] != "granted": return
             break
@@ -1059,6 +1070,7 @@ def cmd__route(a):
                       f"{max(1, os.path.getsize(f) // 1024) if os.path.isfile(f) else 0} KB) in {short_path(os.path.dirname(f))}"
                       for f in t["files"])
     b = budget()
+    judge_state(status="ruling", what=f"Routing dropped task {tid}" + (f": {t['note'][:60]}" if t["note"] else ""), since=time.time())
     pb_lines = "\n".join(f"- {p['id']} | {p.get('role')} | {p.get('model')} | {p.get('use_when', '')}" for p in playbooks()
                          if p["id"] != "learn-style") + "\n- triage | Conductor-style Inbox (Opus) | opus | Several steps or judgment needed"
     prompt = f"""You are the Judge in the Conductor system. The user runs up to 3 lead Claude sessions ("Conductors") on separate projects. He just dropped files on the dashboard with a request. Decide who handles it. Your ruling is final. Don't use any tools. Just decide.
@@ -1092,12 +1104,14 @@ or
     except Exception as e:
         v = {"route": "new", "reason": f"The Judge couldn't run ({type(e).__name__})."}
     target = next((c for c in cs if c.get("name") == v.get("conductor")), None) if v.get("route") == "assign" else None
+    judge_state(status="idle", what="", last_at=time.time(),
+                last=f"{tid} → " + (target.get("name") if target else f"own Worker ({v.get('playbook') or 'triage'})") + f". {v.get('reason', '')}")
     if not target:
-        log_event("judge", f"Judge: running {tid} with its own Worker ({v.get('playbook') or 'triage'}). {v.get('reason', '')}", "Judge", "#6B6B6B")
+        log_event("judge", f"Judge: running {tid} with its own Worker ({v.get('playbook') or 'triage'}). {v.get('reason', '')}", "Judge", JUDGE_COLOR)
         judge_worker(t, v.get("reason", ""), v.get("playbook"), resolve_model(v.get("model")) if v.get("model") else None, v.get("brief")); return
     t.update({"status": "assigned", "to": target["id"], "to_name": target.get("name"), "reason": v.get("reason", "")})
     write_json(os.path.join(d("inbox"), tid + ".json"), t)
-    log_event("judge", f"Judge: {tid} goes to {target.get('name')}. {v.get('reason', '')}", "Judge", "#6B6B6B")
+    log_event("judge", f"Judge: {tid} goes to {target.get('name')}. {v.get('reason', '')}", "Judge", JUDGE_COLOR)
     if target.get("status") != "working":   # idle at its prompt: type a line so it picks the task up now
         type_into_terminal(target.get("pid"), f"New task {tid} from the dashboard. The details are attached; please handle it.")
 
@@ -1207,8 +1221,6 @@ def cmd_json(a):
     try: shares = usage_shares(live_conductors(), ws)
     except Exception: shares = {}
     worker_sids = {w.get("session_id") for w in ws}
-    judge_live = sum(1 for w in ws if w.get("parent") == "judge" and w.get("status") in ("starting", "working", "idle"))
-    ws = [w for w in ws if w.get("parent") != "judge"]   # the Judge's Workers stay hidden
     for w in ws:
         s = by_sid.get(w.get("session_id") or "")
         if s:
@@ -1216,6 +1228,9 @@ def cmd_json(a):
         w["model_label"] = model_label(w.get("model"))
         w["has_result"] = os.path.exists(os.path.join(STATE, "results", w["id"] + ".md"))
         w.update({("cost_" + k): v for k, v in worker_cost(w).items()})
+    judge_ws = [w for w in ws if w.get("parent") == "judge"]   # shown only in the Judge's row
+    judge_live = sum(1 for w in judge_ws if w.get("status") in ("starting", "working", "idle"))
+    ws = [w for w in ws if w.get("parent") != "judge"]
     solo = []
     for s in sorted(by_sid.values(), key=lambda s: -s.get("activity_at", 0) if s.get("activity_at") else 0):
         if s.get("status") == "ended" or s["id"] in worker_sids or s.get("role") in ("conductor", "judge"): continue
@@ -1230,6 +1245,7 @@ def cmd_json(a):
                                 or (say.get("say", "") if x is c else "")),
                         "color": CONDUCTOR_COLOR} for x in live_conductors()],
         "max_workers": cfg()["max_workers"], "max_conductors": cfg()["max_conductors"], "judge_workers": judge_live,
+        "judge": {**(read_json(os.path.join(d(), "judge.json"), {}) or {}), "workers": judge_ws},
         "conductor": ({**c, "model_label": model_label(c.get("model")), "cwd_short": short_path(c.get("cwd")),
                        "say": say.get("say", ""), "say_at": say.get("updated"), "color": CONDUCTOR_COLOR} if c else None),
         "workers": ws,
