@@ -87,6 +87,7 @@ struct Budget {
 
 struct ExampleKind: Identifiable {
     let id: String; let title: String; let desc: String; let path: String; let files: Int; let state: String; let notesAt: Double?
+    var custom: Bool { !["writing", "formatting", "models", "decks"].contains(id) }
     init(_ j: J) {
         id = j.s("kind"); title = j.s("title"); desc = j.s("desc"); path = j.s("path"); files = j.i("files") ?? 0
         state = j.s("state"); notesAt = j.d("notes_at")
@@ -134,7 +135,7 @@ struct Usage {
 
 final class Store: ObservableObject {
     @Published var usage = Usage()
-    @Published var pendingDrop: [URL] = []
+    @Published var pendingDrop: [URL] = []   // files waiting on the File Drop tab
     @Published var tab = 0
     private var lastUsage = Date.distantPast
     @Published var snap = Snapshot()
@@ -193,6 +194,8 @@ final class Store: ObservableObject {
         DispatchQueue.main.async { self.usage = u }
     }
     func refreshUsageNow() { q.async { self.loadUsage() } }
+
+    func teach(_ urls: [URL], note: String) { act(["teach", "--note", note] + urls.map { $0.path }) }
 
     func drop(_ urls: [URL], note: String) {
         var args = ["drop"]
@@ -543,54 +546,97 @@ struct WorkerCard: View {
 func money(_ v: Double) -> String { v >= 100 ? String(format: "$%.0f", v) : v >= 1 ? String(format: "$%.2f", v) : String(format: "$%.3f", v) }
 func tokens(_ n: Int) -> String { n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1e6) : n >= 1000 ? "\(n / 1000)K" : "\(n)" }
 
-struct DropZone: View {
+/// File Drop tab: files on the left, what they're for on the right.
+/// "Example" copies them into a style topic and learns it; "Task" hands them to the Conductor's inbox.
+struct FileDropView: View {
     @EnvironmentObject var store: Store
+    let mode: String            // "task" (File Drop tab) or "example" (Style tab)
     @State private var hovering = false
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "tray.and.arrow.down").font(.title3).foregroundColor(conductorOrange)
-            Text("Drop files for the Conductor").font(.callout.weight(.semibold))
-            Spacer()
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 12).fill(hovering ? conductorOrange.opacity(0.08) : Color.clear))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-            .foregroundColor(hovering ? conductorOrange : .secondary.opacity(0.5)))
-        .onDrop(of: [UTType.fileURL], isTargeted: $hovering) { providers in
-            var urls: [URL] = []
-            let group = DispatchGroup()
-            for p in providers {
-                group.enter()
-                _ = p.loadObject(ofClass: URL.self) { url, _ in if let u = url { urls.append(u) }; group.leave() }
-            }
-            group.notify(queue: .main) { if !urls.isEmpty { store.pendingDrop = urls } }
-            return true
-        }
-    }
-}
-
-struct DropSheet: View {
-    @EnvironmentObject var store: Store
     @State private var note = ""
+    @State private var sent = ""
+    @State private var files: [URL] = []
+    /// The File Drop tab shares its list with Dock drops; the Style tab keeps its own.
+    private var list: [URL] {
+        get { mode == "task" ? store.pendingDrop : files }
+        nonmutating set { if mode == "task" { store.pendingDrop = newValue } else { files = newValue } }
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Send to the Conductor").font(.headline)
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(store.pendingDrop, id: \.self) { u in
-                    Label(u.lastPathComponent, systemImage: "doc").font(.callout).lineLimit(1)
+        let topics = store.snap.examples.filter { $0.custom }
+        HStack(alignment: .top, spacing: 16) {
+            // left: the drop area
+            VStack(spacing: 10) {
+                if list.isEmpty {
+                    Spacer()
+                    Image(systemName: "tray.and.arrow.down").font(.system(size: 34)).foregroundColor(hovering ? conductorOrange : .secondary)
+                    Text("Drop files here").font(.headline)
+                    Spacer()
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(list, id: \.self) { u in
+                                HStack {
+                                    Image(systemName: "doc").foregroundColor(.secondary)
+                                    Text(u.lastPathComponent).lineLimit(1)
+                                    Spacer()
+                                    Button { list.removeAll { $0 == u } } label: { Image(systemName: "xmark.circle.fill") }
+                                        .buttonStyle(.plain).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                        .padding(12)
+                    }
+                    Text("Drop more to add").font(.caption).foregroundColor(.secondary).padding(.bottom, 8)
                 }
             }
-            TextField("What should happen? (optional, e.g. \"proofread and fix formatting\")", text: $note, axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(2...4)
-            Text("Files are edited in place unless you say otherwise.").font(.caption).foregroundColor(.secondary)
-            HStack {
-                Spacer()
-                Button("Cancel") { store.pendingDrop = [] }.keyboardShortcut(.cancelAction)
-                Button("Send") { store.drop(store.pendingDrop, note: note); store.pendingDrop = [] }
-                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(conductorOrange)
+            .frame(maxWidth: .infinity, minHeight: mode == "example" ? 190 : 260)
+            .background(RoundedRectangle(cornerRadius: 12).fill(hovering ? conductorOrange.opacity(0.08) : Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                .foregroundColor(hovering ? conductorOrange : .secondary.opacity(0.5)))
+            .onDrop(of: [UTType.fileURL], isTargeted: $hovering) { providers in
+                let group = DispatchGroup(); var urls: [URL] = []
+                for p in providers {
+                    group.enter()
+                    _ = p.loadObject(ofClass: URL.self) { url, _ in if let u = url { DispatchQueue.main.async { urls.append(u) } }; group.leave() }
+                }
+                group.notify(queue: .main) { list += urls.filter { !list.contains($0) }; sent = "" }
+                return true
             }
+
+            // right: what the files are for
+            VStack(alignment: .leading, spacing: 10) {
+                Text(mode == "example" ? "What is this an example of?" : "What should the Conductor do?").font(.headline)
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $note).font(.body).frame(minHeight: 120)
+                        .scrollContentBackground(.hidden).padding(6)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.12)))
+                    if note.isEmpty {
+                        Text(mode == "example" ? "e.g. formatting for PEVC research models" : "e.g. proofread and fix formatting (optional)")
+                            .foregroundColor(.secondary.opacity(0.7)).padding(.horizontal, 11).padding(.vertical, 14).allowsHitTesting(false)
+                    }
+                }
+                if mode == "example" && !topics.isEmpty {
+                    Menu("Recent topics") {
+                        ForEach(topics) { t in Button(t.desc) { note = t.desc } }
+                    }
+                    .menuStyle(.borderlessButton).fixedSize().font(.caption)
+                }
+                HStack {
+                    if !sent.isEmpty { Text(sent).font(.caption).foregroundColor(.secondary).lineLimit(2) }
+                    Spacer()
+                    Button("Clear") { list = []; note = ""; sent = "" }.disabled(list.isEmpty && note.isEmpty)
+                    Button(mode == "example" ? "Add Examples" : "Send to Conductor") {
+                        let n = list.count
+                        if mode == "example" { store.teach(list, note: note); sent = "Added \(n) example\(n == 1 ? "" : "s"). Learning now. Its notes appear below." }
+                        else { store.drop(list, note: note); sent = "Sent \(n) file\(n == 1 ? "" : "s") to the Conductor." }
+                        list = []; note = ""
+                    }
+                    .buttonStyle(.borderedProminent).tint(conductorOrange)
+                    .disabled(list.isEmpty || (mode == "example" && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }
+            }
+            .frame(width: 360)
         }
-        .padding(20).frame(width: 460)
     }
 }
 
@@ -809,12 +855,13 @@ struct StyleView: View {
     var body: some View {
         let s = store.snap
         VStack(alignment: .leading, spacing: 16) {
+            FileDropView(mode: "example")
             Card {
                 HStack(alignment: .top, spacing: 14) {
                     Image(systemName: "doc.text.magnifyingglass").font(.title).foregroundColor(conductorOrange)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Teach Workers your style").font(.title3.weight(.semibold))
-                        Text("Formatting, proofreading and voice Workers match your work best when they've seen it. Drop a few examples into each folder, then click Learn. A Worker reads them once and writes short notes, and every other Worker reads only those notes, which keeps them cheap. You can edit the notes by hand too.")
+                        Text("Drop examples above and say what they're for (\"formatting for PEVC research models\"). Each description becomes its own topic. A Worker reads the examples once and writes short notes, and other Workers read only the notes that match their task. You can also add files to the folders below and click Learn, or edit any notes by hand.")
                             .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
                             Button("Open Examples Folder") { openExamples(s.examplesPath) }
@@ -903,11 +950,10 @@ struct DashboardView: View {
         let s = store.snap
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("", selection: $store.tab) { Text("Dashboard").tag(0); Text("Usage").tag(1); Text("Style").tag(2) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 330).frame(maxWidth: .infinity)
-                if store.tab == 1 { UsageView() } else if store.tab == 2 { StyleView() } else {
+                Picker("", selection: $store.tab) { Text("Dashboard").tag(0); Text("File Drop").tag(3); Text("Usage").tag(1); Text("Style").tag(2) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 440).frame(maxWidth: .infinity)
+                if store.tab == 1 { UsageView() } else if store.tab == 2 { StyleView() } else if store.tab == 3 { FileDropView(mode: "task") } else {
                 CapacityRow()
-                DropZone()
 
                 let ids = Set(s.conductors.map(\.id))
                 if s.conductors.isEmpty {
@@ -979,9 +1025,7 @@ struct DashboardView: View {
             }
             .padding(18)
         }
-        .sheet(isPresented: Binding(get: { !store.pendingDrop.isEmpty }, set: { if !$0 { store.pendingDrop = [] } })) {
-            DropSheet().environmentObject(store)
-        }
+
         .frame(minWidth: 780, minHeight: 560)
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -1004,6 +1048,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         store.start()
         if CommandLine.arguments.contains("--usage") { store.tab = 1 }
         if CommandLine.arguments.contains("--style") { store.tab = 2; openDashboard() }
+        if CommandLine.arguments.contains("--filedrop") { store.tab = 3; openDashboard() }
         if CommandLine.arguments.contains("--show") || CommandLine.arguments.contains("--usage") { openDashboard() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.welcomeIfNeeded() }
     }
@@ -1109,8 +1154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func application(_ sender: NSApplication, open urls: [URL]) {
         openDashboard()
-        store.tab = 0
-        store.pendingDrop = urls
+        store.tab = 3   // File Drop tab, files already loaded
+        store.pendingDrop += urls.filter { !store.pendingDrop.contains($0) }
     }
 
     // Keep the bright robot in the Dock: macOS can fall back to a dimmed copy of the bundle icon when the app isn't frontmost.
