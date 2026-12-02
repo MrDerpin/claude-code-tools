@@ -105,7 +105,7 @@ struct Snapshot {
     var conductors: [Session] = []
     var maxWorkers = 6, maxConductors = 3, judgeWorkers = 0
     var roles: [(String, String)] = []
-    var judgeStatus = "idle", judgeWhat = "", judgeLast = ""
+    var judgeStatus = "idle", judgeWhat = "", judgeLast = "", judgeName = "Judge Bob"
     var judgeLastAt: Double?
     var judgeList: [Worker] = []   // (role, hex color) of each Worker playbook, for the Activity legend
     /// Slots the Conductors can use: the Judge's hidden Workers take theirs off the top row.
@@ -167,6 +167,7 @@ final class Store: ObservableObject {
             s.conductors = ((j["conductors"] as? [J]) ?? []).map(Session.init)
             s.maxWorkers = j.i("max_workers") ?? 6; s.maxConductors = j.i("max_conductors") ?? 3
             s.judgeWorkers = j.i("judge_workers") ?? 0
+            s.judgeName = j.s("judge_name").isEmpty ? "Judge Bob" : j.s("judge_name")
             if let jd = j["judge"] as? J {
                 s.judgeStatus = jd.s("status").isEmpty ? "idle" : jd.s("status"); s.judgeWhat = jd.s("what")
                 s.judgeLast = jd.s("last"); s.judgeLastAt = jd.d("last_at")
@@ -444,7 +445,7 @@ struct ConductorRow: View {
                         }
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
-                                Text(judge ? "Judge" : (c?.name ?? "Inbox")).font(.headline)
+                                Text(judge ? store.snap.judgeName : (c?.name ?? "Inbox")).font(.headline)
                                 if let c = c { StatusPill(status: c.status) { store.act(["focus", c.id]) } }
                                 if judge { StatusPill(status: store.snap.judgeStatus == "ruling" ? "ruling" : "idle") }
                             }
@@ -524,7 +525,7 @@ struct ConductorRow: View {
 struct JudgeView: View {
     @EnvironmentObject var store: Store
     var body: some View {
-        let rulings = store.snap.events.filter { $0.who == "Judge" }
+        let rulings = store.snap.events.filter { [store.snap.judgeName, "Judge", "Bob"].contains($0.who) }
         VStack(alignment: .leading, spacing: 16) {
             ConductorRow(c: nil, workers: store.snap.judgeList, judge: true)
             Text("Recent rulings").font(.title3.weight(.semibold))
@@ -541,7 +542,7 @@ struct JudgeView: View {
                     }
                 }
             }
-            Text("The Judge is hidden from the Conductors. It settles disputes over Worker slots, routes files you drop, and can run its own Workers, which count toward the 6-Worker cap.")
+            Text("\(store.snap.judgeName) is hidden from the Conductors. He settles disputes over Worker slots, routes files you drop, and can run his own Workers, which count toward the 6-Worker cap.")
                 .font(.caption).foregroundColor(.secondary)
         }
     }
@@ -746,7 +747,7 @@ struct DropSheet: View {
             }
             TextField("e.g. proofread and fix the formatting (optional)", text: $note, axis: .vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(2...5)
-            Text("The Judge decides whether an active Conductor takes this or it runs it with its own Worker.")
+            Text("\(store.snap.judgeName) decides whether an active Conductor takes this or he runs it with his own Worker.")
                 .font(.caption).foregroundColor(.secondary)
             HStack {
                 Spacer()
@@ -1069,7 +1070,7 @@ struct DashboardView: View {
         let s = store.snap
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("", selection: $store.tab) { Text("Judge").tag(4); Text("Dashboard").tag(0); Text("Usage").tag(1); Text("Context").tag(2) }
+                Picker("", selection: $store.tab) { Text(store.snap.judgeName).tag(4); Text("Dashboard").tag(0); Text("Usage").tag(1); Text("Context").tag(2) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 420).frame(maxWidth: .infinity)
                 if store.tab == 1 { UsageView() } else if store.tab == 2 { StyleView() } else if store.tab == 4 { JudgeView() } else {
                 CapacityRow()
@@ -1113,7 +1114,7 @@ struct DashboardView: View {
                         Card {
                             VStack(alignment: .leading, spacing: 6) {
                                 // legend: what each dot color means
-                                let legend: [(String, String)] = [("Conductor", "#D97757"), ("Judge", "#D4A72C"), ("Your sessions", "#9AA0A6")] + s.roles
+                                let legend: [(String, String)] = [("Conductor", "#D97757"), (s.judgeName, "#D4A72C"), ("Your sessions", "#9AA0A6")] + s.roles
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 4) {
                                     ForEach(legend, id: \.0) { item in
                                         HStack(spacing: 5) {
