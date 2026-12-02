@@ -54,7 +54,7 @@ Up to 3 Conductors share one pool of 6 Worker slots.
 
 ## Ground rules
 - Folder rules still apply: project CLAUDE.md files, work logs, "drafts only, never send", never push to protected branches. Pass the relevant rule to a Worker in its brief if its playbook doesn't cover it.
-- The user's style lives in `examples/<writing|formatting|models|decks>/NOTES.md`, distilled from his own work. The playbooks point Workers there. When he adds new examples, run `conductor learn`.
+- The user's style lives in `examples/*/NOTES.md`, distilled from his own work. There are general folders (writing, formatting, models, decks) plus topic folders he adds from the File Drop tab, e.g. "formatting for PEVC research models". `examples/INDEX.md` maps each topic to its notes. When you brief a formatting Worker, name the topic if you know it. The playbooks point Workers there. When he adds new examples, run `conductor learn`.
 - Office files: don't edit a .docx, .xlsx or .pptx that's open in Word, Excel or PowerPoint (there's a `~$` lock file next to it). Whatever the user has open overwrites external edits when he saves. Ask them to save and close it first, or edit a copy.
 - Never let Workers send emails or messages to people, commit or push, delete files, or change calendars or reminders.
 - New kinds of tasks that keep coming up deserve a playbook. Copy one in `playbooks/`, edit it, and run `conductor playbooks --write` to refresh the directory.
