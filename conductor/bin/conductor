@@ -1005,7 +1005,26 @@ def cmd_drop(a):
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     print(f"Got it ({tid}). The Judge is deciding who handles it.")
 
-def judge_worker(t, why, playbook=None, model=None, brief=None):
+def live_workers(): return [w for w in workers() if w.get("status") in ("starting", "working", "idle")]
+
+def judge_make_room(take_from, why):
+    """Total Workers stay capped (6). The Judge outranks the Conductors' budget caps, but not that ceiling. It frees a
+    slot by stopping the Conductor Worker it named, or waits up to 15 minutes for one to open."""
+    refresh()
+    if len(live_workers()) < cfg()["max_workers"]: return True
+    take = next((w for w in live_workers() if w["id"] == take_from and w.get("parent") != "judge"), None)
+    if take:
+        stop_worker(take, f"Stopped by the Judge to make room for its own Worker: {why}"[:300])
+        log_event("judge", f"Judge took {take['id']}'s slot ({conductor_name(take.get('parent'))}) for its own Worker.", "Judge", JUDGE_COLOR)
+        return True
+    log_event("judge", "All Worker slots are full. The Judge is waiting for one to free up.", "Judge", JUDGE_COLOR)
+    end = time.time() + 900
+    while time.time() < end:
+        time.sleep(5); refresh()
+        if len(live_workers()) < cfg()["max_workers"]: return True
+    return False
+
+def judge_worker(t, why, playbook=None, model=None, brief=None, take_from=None):
     """The Judge runs the task with its own hidden Worker (parent "judge"). Without a clear playbook, it uses the
     triage playbook, which looks first and then does the job or delegates."""
     pbs = {p["id"] for p in playbooks()}
@@ -1016,6 +1035,10 @@ def judge_worker(t, why, playbook=None, model=None, brief=None):
         playbook, model = "triage", None
         task = ("These files were dropped on the Conductor dashboard:\n" + files +
                 (f"\n\nWhat the user wants done: {t['note']}" if t["note"] else "\n\nNo note. Infer the most useful job from the file types and contents."))
+    if not judge_make_room(take_from, why):
+        t.update({"status": "failed", "reason": "No Worker slot freed up within 15 minutes."})
+        write_json(os.path.join(d("inbox"), t["id"] + ".json"), t)
+        log_event("judge", f"Judge gave up on {t['id']}: no slot freed up within 15 minutes.", "Judge", JUDGE_COLOR); return
     t.update({"status": "assigned", "to": "judge", "to_name": "the Judge's own Worker", "reason": why})
     write_json(os.path.join(d("inbox"), t["id"] + ".json"), t)
     do_spawn({"playbook": playbook, "task": task, "model": model, "files": ",".join(t["files"]),
@@ -1071,6 +1094,16 @@ def cmd__route(a):
                       for f in t["files"])
     b = budget()
     judge_state(status="ruling", what=f"Routing dropped task {tid}" + (f": {t['note'][:60]}" if t["note"] else ""), since=time.time())
+    lw = live_workers()
+    if len(lw) >= cfg()["max_workers"]:
+        cap_note = (f"\nAll {cfg()['max_workers']} Worker slots are taken. If you run your own Worker, you must free one: add "
+                    "\"take_from\": \"<worker id>\" naming the least valuable of these to stop:\n" +
+                    "\n".join(f"- {w['id']} ({w.get('role')}, {model_label(w.get('model'))}) for {conductor_name(w.get('parent')) if w.get('parent') != 'judge' else 'you'}: "
+                              f"\"{(w.get('task') or '')[:120]}\", running {int((time.time() - w.get('spawned_at', time.time())) / 60)} min"
+                              for w in lw if w.get("parent") != "judge") +
+                    "\nOr assign the task to a Conductor instead.")
+    else:
+        cap_note = f"\n{cfg()['max_workers'] - len(lw)} of {cfg()['max_workers']} Worker slots are free."
     pb_lines = "\n".join(f"- {p['id']} | {p.get('role')} | {p.get('model')} | {p.get('use_when', '')}" for p in playbooks()
                          if p["id"] != "learn-style") + "\n- triage | Conductor-style Inbox (Opus) | opus | Several steps or judgment needed"
     prompt = f"""You are the Judge in the Conductor system. The user runs up to 3 lead Claude sessions ("Conductors") on separate projects. He just dropped files on the dashboard with a request. Decide who handles it. Your ruling is final. Don't use any tools. Just decide.
@@ -1082,7 +1115,7 @@ Files:
 Active Conductors:
 {chr(10).join(describe(c) for c in cs)}
 
-Usage: {b['mode']} mode ({b['why']}).
+Usage: {b['mode']} mode ({b['why']}).{cap_note}
 
 Worker playbooks you can run yourself (id | role | default model | use when):
 {pb_lines}
@@ -1092,7 +1125,7 @@ Give it to an active Conductor when the request fits what it's already doing (sa
 Reply with only one JSON object:
 {{"route": "assign", "conductor": "<exact Conductor name>", "reason": "<one sentence>"}}
 or
-{{"route": "worker", "playbook": "<playbook id>", "model": "haiku|sonnet|opus", "brief": "<task brief>", "reason": "<one sentence>"}}"""
+{{"route": "worker", "playbook": "<playbook id>", "model": "haiku|sonnet|opus", "brief": "<task brief>", "take_from": "<worker id, only if every slot is taken>", "reason": "<one sentence>"}}"""
     exe = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
     try:
         out = subprocess.run([exe, "-p", prompt, "--model", cfg()["conductor_model"], "--output-format", "json", "--permission-mode", "auto"],
@@ -1108,7 +1141,8 @@ or
                 last=f"{tid} → " + (target.get("name") if target else f"own Worker ({v.get('playbook') or 'triage'})") + f". {v.get('reason', '')}")
     if not target:
         log_event("judge", f"Judge: running {tid} with its own Worker ({v.get('playbook') or 'triage'}). {v.get('reason', '')}", "Judge", JUDGE_COLOR)
-        judge_worker(t, v.get("reason", ""), v.get("playbook"), resolve_model(v.get("model")) if v.get("model") else None, v.get("brief")); return
+        judge_worker(t, v.get("reason", ""), v.get("playbook"), resolve_model(v.get("model")) if v.get("model") else None,
+                     v.get("brief"), v.get("take_from")); return
     t.update({"status": "assigned", "to": target["id"], "to_name": target.get("name"), "reason": v.get("reason", "")})
     write_json(os.path.join(d("inbox"), tid + ".json"), t)
     log_event("judge", f"Judge: {tid} goes to {target.get('name')}. {v.get('reason', '')}", "Judge", JUDGE_COLOR)
