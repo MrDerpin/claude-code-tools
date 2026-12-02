@@ -211,7 +211,11 @@ def main():
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}}))
             return
     elif ev == "Notification":
-        s["status"], s["activity"], s["activity_at"] = "waiting", "Needs you: " + short(d.get("message"), 80), now
+        msg = str(d.get("message") or "")
+        if "permission" in msg.lower() or d.get("notification_type") == "permission_prompt":
+            s["status"], s["activity"], s["activity_at"] = "waiting", "Needs you: " + short(msg, 80), now
+        else:   # "Claude is waiting for your input" = just idle at its prompt, nothing to do
+            s["status"] = "idle"
     elif ev == "Stop":
         note, urgent = pending_notices(s)
         if note and not d.get("stop_hook_active"):
