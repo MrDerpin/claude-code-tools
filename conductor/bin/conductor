@@ -32,7 +32,8 @@ DEFAULTS = {
     "caps": {"conserve": 1, "normal": 3, "burn": 6},
     "max_workers": 6,       # hard ceiling across all Conductors; --force can't pass it
     "max_conductors": 3,
-    "conductor_names": ["Bob", "Ted", "George"],   # each new Conductor takes the first free name
+    "conductor_names": ["Jeff", "Ted", "George"],   # each new Conductor takes the first free name
+    "judge_name": "Judge Bob",                      # the Judge's display name
     "lock_ttl_minutes": 30,
     "usage_ledger_path": "~/Claude Usage/state/cost_cache.json",
 }
@@ -41,6 +42,7 @@ DEFAULTS = {
 PRICES = {"opus": (4.00, 20.00, 0.20), "sonnet": (2.00, 10.00, 0.10), "haiku": (0.10, 0.50, 0.01), "fable": (4.00, 20.00, 0.20)}
 CONDUCTOR_COLOR = "#D97757"
 JUDGE_COLOR = "#D4A72C"
+JN = lambda: cfg().get("judge_name") or "Judge"   # the Judge's display name (Bob)
 SOLO_COLOR = "#9AA0A6"
 MODEL_NAMES = {"opus": "Opus", "sonnet": "Sonnet", "haiku": "Haiku", "fable": "Fable"}
 
@@ -709,7 +711,7 @@ def run_judge(r, candidates):
              f"task \"{(w.get('task') or '')[:200]}\"; running {int((time.time() - w.get('spawned_at', time.time())) / 60)} min; "
              f"latest: {w.get('progress') or 'no progress note'}" for w in candidates]
     declines = "\n".join(f"- {conductor_name(k)}: {v}" for k, v in r["declined"].items()) or "- (no replies within 30 seconds)"
-    prompt = f"""You are the Judge in the Conductor system. Up to 3 lead Claude sessions ("Conductors") work for one person, the user, on separate projects. They share a fixed pool of Worker slots, and every slot is taken. Your ruling is final and overrides every Conductor. Don't use any tools. Just decide.
+    prompt = f"""You are Judge Bob, the Judge in the Conductor system. Up to 3 lead Claude sessions ("Conductors") work for one person, the user, on separate projects. They share a fixed pool of Worker slots, and every slot is taken. Your ruling is final and overrides every Conductor. Don't use any tools. Just decide.
 
 Request {r['id']} from {who(r['from'])}
 It wants a new {pb.get('role', r['spec']['playbook'])} Worker for: "{r['spec']['task'][:600]}"
@@ -759,18 +761,18 @@ def cmd__negotiate(a):
             candidates = [w for w in live if w.get("parent") and w["parent"] != r["from"]]
             if not candidates:
                 r.update({"status": "granted", "decided_by": "a free slot", "reason": "The other Conductors' Workers finished."}); save_req(r); break
-            log_event("judge", f"No agreement on {rid} after 30 s. The Judge is deciding.", "Judge", JUDGE_COLOR)
+            log_event("judge", f"No agreement on {rid} after 30 s. {JN()} is deciding.", JN(), JUDGE_COLOR)
             v = run_judge(r, candidates)
             r = read_json(os.path.join(d("requests"), rid + ".json")) or r
             if r["status"] != "open": continue
             take = next((w for w in candidates if w["id"] == v.get("take_from")), None)
             if v.get("decision") == "grant" and take:
                 stop_worker(take, f"Stopped by the Judge to free a slot for {r['from_name']}: {v.get('reason', '')}"[:300])
-                r.update({"status": "granted", "decided_by": "Judge", "freed": take["id"], "reason": v.get("reason", "")})
-                log_event("judge", f"Judge: {take['id']}'s slot goes to {r['from_name']}. {v.get('reason', '')}", "Judge", JUDGE_COLOR)
+                r.update({"status": "granted", "decided_by": JN(), "freed": take["id"], "reason": v.get("reason", "")})
+                log_event("judge", f"{JN()}: {take['id']}'s slot goes to {r['from_name']}. {v.get('reason', '')}", JN(), JUDGE_COLOR)
             else:
-                r.update({"status": "denied", "decided_by": "Judge", "reason": v.get("reason", "")})
-                log_event("judge", f"Judge denied {r['from_name']}'s request: {v.get('reason', '')}", "Judge", JUDGE_COLOR)
+                r.update({"status": "denied", "decided_by": JN(), "reason": v.get("reason", "")})
+                log_event("judge", f"{JN()} denied {r['from_name']}'s request: {v.get('reason', '')}", JN(), JUDGE_COLOR)
             save_req(r)
             if r["status"] != "granted": return
             break
@@ -1026,9 +1028,9 @@ def judge_make_room(take_from, why):
     take = next((w for w in live_workers() if w["id"] == take_from and w.get("parent") != "judge"), None)
     if take:
         stop_worker(take, f"Stopped by the Judge to make room for its own Worker: {why}"[:300])
-        log_event("judge", f"Judge took {take['id']}'s slot ({conductor_name(take.get('parent'))}) for its own Worker.", "Judge", JUDGE_COLOR)
+        log_event("judge", f"{JN()} took {take['id']}'s slot ({conductor_name(take.get('parent'))}) for its own Worker.", JN(), JUDGE_COLOR)
         return True
-    log_event("judge", "All Worker slots are full. The Judge is waiting for one to free up.", "Judge", JUDGE_COLOR)
+    log_event("judge", f"All Worker slots are full. {JN()} is waiting for one to free up.", JN(), JUDGE_COLOR)
     end = time.time() + 900
     while time.time() < end:
         time.sleep(5); refresh()
@@ -1049,7 +1051,7 @@ def judge_worker(t, why, playbook=None, model=None, brief=None, take_from=None):
     if not judge_make_room(take_from, why):
         t.update({"status": "failed", "reason": "No Worker slot freed up within 15 minutes."})
         write_json(os.path.join(d("inbox"), t["id"] + ".json"), t)
-        log_event("judge", f"Judge gave up on {t['id']}: no slot freed up within 15 minutes.", "Judge", JUDGE_COLOR); return
+        log_event("judge", f"{JN()} gave up on {t['id']}: no slot freed up within 15 minutes.", JN(), JUDGE_COLOR); return
     t.update({"status": "assigned", "to": "judge", "to_name": "the Judge's own Worker", "reason": why})
     write_json(os.path.join(d("inbox"), t["id"] + ".json"), t)
     do_spawn({"playbook": playbook, "task": task, "model": model, "files": ",".join(t["files"]),
@@ -1117,7 +1119,7 @@ def cmd__route(a):
         cap_note = f"\n{cfg()['max_workers'] - len(lw)} of {cfg()['max_workers']} Worker slots are free."
     pb_lines = "\n".join(f"- {p['id']} | {p.get('role')} | {p.get('model')} | {p.get('use_when', '')}" for p in playbooks()
                          if p["id"] != "learn-style") + "\n- triage | Conductor-style Inbox (Opus) | opus | Several steps or judgment needed"
-    prompt = f"""You are the Judge in the Conductor system. The user runs up to 3 lead Claude sessions ("Conductors") on separate projects. He just dropped files on the dashboard with a request. Decide who handles it. Your ruling is final. Don't use any tools. Just decide.
+    prompt = f"""You are Judge Bob, the Judge in the Conductor system. The user runs up to 3 lead Claude sessions ("Conductors") on separate projects. He just dropped files on the dashboard with a request. Decide who handles it. Your ruling is final. Don't use any tools. Just decide.
 
 Request: "{t['note'] or '(no note: infer from the files)'}"
 Files:
@@ -1151,12 +1153,12 @@ or
     judge_state(status="idle", what="", last_at=time.time(),
                 last=f"{tid} → " + (target.get("name") if target else f"own Worker ({v.get('playbook') or 'triage'})") + f". {v.get('reason', '')}")
     if not target:
-        log_event("judge", f"Judge: running {tid} with its own Worker ({v.get('playbook') or 'triage'}). {v.get('reason', '')}", "Judge", JUDGE_COLOR)
+        log_event("judge", f"{JN()}: running {tid} with its own Worker ({v.get('playbook') or 'triage'}). {v.get('reason', '')}", JN(), JUDGE_COLOR)
         judge_worker(t, v.get("reason", ""), v.get("playbook"), resolve_model(v.get("model")) if v.get("model") else None,
                      v.get("brief"), v.get("take_from")); return
     t.update({"status": "assigned", "to": target["id"], "to_name": target.get("name"), "reason": v.get("reason", "")})
     write_json(os.path.join(d("inbox"), tid + ".json"), t)
-    log_event("judge", f"Judge: {tid} goes to {target.get('name')}. {v.get('reason', '')}", "Judge", JUDGE_COLOR)
+    log_event("judge", f"{JN()}: {tid} goes to {target.get('name')}. {v.get('reason', '')}", JN(), JUDGE_COLOR)
     if target.get("status") != "working":   # idle at its prompt: type a line so it picks the task up now
         type_into_terminal(target.get("pid"), f"New task {tid} from the dashboard. The details are attached; please handle it.")
 
@@ -1289,7 +1291,7 @@ def cmd_json(a):
                         "say": ((read_json(os.path.join(d("say"), x["id"] + ".json"), {}) or {}).get("say")
                                 or (say.get("say", "") if x is c else "")),
                         "color": CONDUCTOR_COLOR} for x in live_conductors()],
-        "max_workers": cfg()["max_workers"], "max_conductors": cfg()["max_conductors"], "judge_workers": judge_live,
+        "max_workers": cfg()["max_workers"], "max_conductors": cfg()["max_conductors"], "judge_workers": judge_live, "judge_name": JN(),
         "judge": {**(read_json(os.path.join(d(), "judge.json"), {}) or {}), "workers": judge_ws},
         "conductor": ({**c, "model_label": model_label(c.get("model")), "cwd_short": short_path(c.get("cwd")),
                        "say": say.get("say", ""), "say_at": say.get("updated"), "color": CONDUCTOR_COLOR} if c else None),

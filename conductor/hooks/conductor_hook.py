@@ -79,10 +79,10 @@ def describe(tool, ti):
     return f"Using {tool}"
 
 def conductor_name_for(sid):
-    """Bob, Ted, George: the first name no live Conductor is using (an explicit non-generic CONDUCTOR_NAME wins)."""
+    """Jeff, Ted, George: the first name no live Conductor is using (an explicit non-generic CONDUCTOR_NAME wins)."""
     env = os.environ.get("CONDUCTOR_NAME") or ""
-    try: names = (read_json(os.path.join(HOME, "config.json"), {}) or {}).get("conductor_names") or ["Bob", "Ted", "George"]
-    except Exception: names = ["Bob", "Ted", "George"]
+    try: names = (read_json(os.path.join(HOME, "config.json"), {}) or {}).get("conductor_names") or ["Jeff", "Ted", "George"]
+    except Exception: names = ["Jeff", "Ted", "George"]
     if env and env in names: return env
     taken = set()
     sdir = os.path.join(STATE, "sessions")
@@ -151,7 +151,7 @@ def pending_notices(s):
             msgs.append(f"[Conductor request {r['id']}] {r['from_name']} needs a Worker slot for: \"{r['spec']['task'][:200]}\". "
                         f"Every slot is taken. Your Workers: " + ", ".join(f"{w['id']} ({w.get('role')}: {(w.get('task') or '')[:60]})" for w in mine) +
                         f". You have ~{left}s. If one of yours matters less, run `conductor yield {r['id']} <worker id>`. Otherwise run "
-                        f"`conductor decline {r['id']} \"<why>\"`. With no agreement, the hidden Judge decides, and its ruling is final.")
+                        f"`conductor decline {r['id']} \"<why>\"`. With no agreement, Judge Bob (hidden) decides, and his ruling is final.")
             r.setdefault("notified", []).append(s["id"]); changed = True; urgent = True
         if r["from"] == s["id"] and r["status"] in ("granted", "denied") and not r.get("outcome_seen"):
             msgs.append(f"[Conductor request {r['id']}] {r['status'].upper()} by {r.get('decided_by')}: {r.get('reason', '')}"
@@ -162,7 +162,7 @@ def pending_notices(s):
     for fn in (sorted(os.listdir(idir)) if os.path.isdir(idir) else []):
         p = os.path.join(idir, fn); t = read_json(p)
         if not t or t.get("to") != s["id"] or t.get("delivered"): continue
-        msgs.append(f"[Dashboard task {t['id']}] the user dropped files for you (the Judge picked you: {t.get('reason', '')}).\n"
+        msgs.append(f"[Dashboard task {t['id']}] the user dropped files for you (Judge Bob picked you: {t.get('reason', '')}).\n"
                     + "\n".join(f"- {f}" for f in t["files"]) +
                     f"\nWhat he wants: {t.get('note') or 'no note, so infer the most useful job from the files'}.\n"
                     "Handle it like any request from them: do it yourself or hand it to a Worker, whichever is cheaper. "
