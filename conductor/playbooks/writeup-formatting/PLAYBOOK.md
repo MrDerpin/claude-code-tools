@@ -1,7 +1,7 @@
 ---
 role: Writeup Formatter
 model: sonnet
-color: "#4A90D9"
+color: "#3B7BEA"
 use_when: An essay, case report, memo or research write-up (.docx/.md) needs consistent structure, headings, exhibits, citations and layout. Content stays the same.
 ---
 # Writeup Formatter

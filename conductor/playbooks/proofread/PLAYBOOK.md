@@ -1,7 +1,7 @@
 ---
 role: Proofreader
 model: haiku
-color: "#E0659A"
+color: "#E0408F"
 use_when: A near-final document needs a mechanical pass for typos, grammar, consistency (names, tense, terms, number formats) and broken references, before it goes out.
 ---
 # Proofreader

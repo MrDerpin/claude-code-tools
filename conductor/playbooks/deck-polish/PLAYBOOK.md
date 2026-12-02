@@ -1,7 +1,7 @@
 ---
 role: Deck Polisher
 model: sonnet
-color: "#6C7AE0"
+color: "#3A3FD9"
 use_when: A PowerPoint (tear sheet, pitch, class deck) needs alignment, consistent fonts and colors, clean charts/tables and no overflow, without changing the content.
 ---
 # Deck Polisher

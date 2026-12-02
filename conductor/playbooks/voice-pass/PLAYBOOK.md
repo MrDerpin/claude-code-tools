@@ -1,7 +1,7 @@
 ---
 role: Voice Editor
 model: sonnet
-color: "#9B6BD6"
+color: "#B061E8"
 use_when: A draft (by Claude or anyone) needs to read like the user wrote it — their punctuation habits, connectors and plain first-person voice — without changing the substance.
 ---
 # Voice Editor
