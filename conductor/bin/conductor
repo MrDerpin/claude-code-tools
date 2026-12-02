@@ -33,7 +33,7 @@ DEFAULTS = {
     "max_workers": 6,       # hard ceiling across all Conductors; --force can't pass it
     "max_conductors": 3,
     "lock_ttl_minutes": 30,
-    "usage_ledger_path": "~/Claude Usage Tracker/state/cost_cache.json",
+    "usage_ledger_path": "~/Claude Usage/state/cost_cache.json",
 }
 # Public API list prices, $ per 1M tokens (input, output, cache read); cache writes 1.25x input (5 min) / 2x (1 h).
 # Same table as the Claude Usage tool, so the numbers match. Estimates at list price, not what a plan actually costs.
