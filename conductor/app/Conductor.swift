@@ -409,7 +409,7 @@ struct CapacityRow: View {
                 VStack(alignment: .trailing, spacing: 8) {
                     BudgetView(b: s.budget, live: on)
                     HStack(spacing: 8) {
-                        if s.workers.contains(where: { !$0.live }) { Button("Clear finished") { store.act(["clear"]) } }
+                        if (s.workers + s.judgeList).contains(where: { !$0.live }) { Button("Clear finished") { store.act(["clear"]) } }
                         if s.conductors.count < s.maxConductors {
                             Button(s.conductors.isEmpty ? "Start Conductor" : "New Conductor") { store.act(["start", "--force"]) }
                                 .buttonStyle(.borderedProminent).tint(conductorOrange)
@@ -466,13 +466,15 @@ struct ConductorRow: View {
                     }
                     .frame(width: 300, alignment: .leading)
                     Divider().frame(height: 48)
-                    // its Workers, color-coded like the top bar
-                    if workers.isEmpty {
-                        Text("No Workers").font(.callout).foregroundColor(.secondary)
+                    // its running Workers, color-coded like the top bar (finished ones keep only their line below,
+                    // so the robots always match the slots actually in use)
+                    let running = workers.filter { $0.live }
+                    if running.isEmpty {
+                        Text(workers.isEmpty ? "No Workers" : "No Workers running").font(.callout).foregroundColor(.secondary)
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(alignment: .top, spacing: 16) {
-                                ForEach(workers) { w in
+                                ForEach(running) { w in
                                     VStack(spacing: 4) {
                                         ClawdView(color: w.live ? forestGreen : idleGray, px: 2.2,
                                                   frame: (w.status == "working" && store.tick) ? 1 : 0)
@@ -509,6 +511,7 @@ struct ConductorRow: View {
                                 if w.live { Button("Stop") { store.act(["kill", w.id]) } }
                             }
                             .controlSize(.small)
+                            .opacity(w.live ? 1 : 0.6)
                         }
                     }
                 }
