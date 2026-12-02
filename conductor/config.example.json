@@ -1,0 +1,13 @@
+{
+  "conductor_model": "claude-opus-5-5",
+  "default_worker_model": "claude-sonnet-5-5",
+  "rate_limits_path": "~/Claude Usage/state/rate_limits.json",
+  "caps": {
+    "conserve": 1,
+    "normal": 3,
+    "burn": 6
+  },
+  "lock_ttl_minutes": 30,
+  "max_workers": 6,
+  "max_conductors": 3
+}

@@ -1,0 +1,917 @@
+# Morning Brief
+
+**Version: 1.9** (built 2026-12-01). One file that sets up a daily AI morning brief on a Mac.
+
+## What it does (plain English)
+Every morning at 6:00 AM Eastern (you pick the time and the time zone), Claude reads the news on the web and writes you a brief as a markdown file. It covers your companies, your sectors, markets and macro, your calendar for the day and your to-dos. When it's done you get a Mac notification. Click it and the brief opens in VS Code (or any app you pick).
+
+Then from 7:00 to 10:00 AM, every 30 minutes, a quicker check looks for anything big that broke after the brief was written, like a CEO change, a deal or a stock gapping on news. If it finds something, it adds an "Updates since this morning" box to the top of the brief and notifies you again. Most mornings it finds nothing, and you hear nothing.
+
+All times follow the time zone you pick, even when your Mac switches zones while you travel. It's read-only on your calendar and Reminders. The Claude that writes the brief can only search the web. It can't touch your files.
+
+**Use it for:** starting the day knowing what moved and why, without checking ten sites. Built for anyone following markets (students recruiting for finance, analysts, investors), but the profile makes it fit any field.
+
+## Set it up (one time)
+1. Make a folder for it, e.g. `~/Morning Brief`. **Not** inside Desktop, Documents or Downloads (macOS blocks scheduled jobs there).
+2. Put this file (`Morning Brief.md`) in that folder.
+3. Open Claude Code in that folder and say: **"Set up Morning Brief from Morning Brief.md."**
+4. Claude will ask who you are, what you want to be briefed on, your time zone (Eastern unless you say otherwise) and when you want the brief. If you have an **About Me** file (a markdown file describing you and your preferences), give it to Claude and it fills your profile from that.
+5. Allow Calendar and Reminders access when macOS asks, and allow notifications for **Brief Notifier** when the first one appears.
+
+## Things you can say after that (in Claude Code, in that folder)
+- "Morning brief": Claude reads you today's brief, updates first.
+- "Add AVGO and MRVL to my coverage." / "Add a section on job postings for summer internships."
+- "Don't flag my Tuesday class conflicts again." (Claude adds it to your standing notes.)
+- "Move the brief to 6:30 and stop the checks at 9:30."
+- "Switch my brief to Pacific time." (all times move to that zone)
+- "Run the weekly edition at 11 AM on Saturdays with no checks."
+- "Check for updates now."
+- "Update Morning Brief" after you drop a newer `Morning Brief.md` into the folder. Your profile, coverage and settings are never overwritten.
+
+## Reading the brief
+It's plain markdown. In VS Code, press `Cmd+Shift+V` for the formatted preview. To always open `.md` files as a preview, add this to VS Code's settings.json: `"workbench.editorAssociations": {"*.md": "vscode.markdown.preview.editor"}`.
+
+## What a computer needs
+- A Mac (macOS 13 or newer) that's on (or wakes) in the morning. If it's asleep at brief time, the brief runs when it wakes. Checks that would land after 10:30 skip themselves.
+- Claude Code, signed in. Python 3 and the Swift compiler (both come with `xcode-select --install`).
+- Optional: VS Code to read the briefs. Any markdown app works.
+- On a work laptop: check your company's AI and software policy first. Many don't allow scheduled jobs or outside AI tools. Never put work-confidential information in your profile.
+
+---
+
+## For Claude: install or update
+**Install** (folder has `Morning Brief.md` and no `scripts/` yet):
+1. Check the folder isn't inside `~/Desktop`, `~/Documents` or `~/Downloads`. If it is, ask the user to move it first.
+2. Copy the embedded file `scripts/mb_install.py` (the first block under "Embedded files") into `scripts/mb_install.py` exactly, then run `python3 scripts/mb_install.py "Morning Brief.md"`.
+3. Fill in `config/profile.md`. Ask the user if they have an About Me file (or a similar personal-context markdown file). If they do, read it and fill each profile section from it, keeping only what the brief needs: role, goals, sectors and themes, extra sections, writing style, compliance lines. Never copy private details the brief doesn't need, like phone numbers, addresses, grades or contacts. If not, ask 4–6 short questions: role, what they follow, which companies, any extra sections, how they like it written, any compliance lines.
+4. Fill in `config/coverage.txt` (tickers + names).
+5. Time zone and times, in `config/settings.sh`. Ask which time zone they want the brief on. The default is Eastern (`TIMEZONE="America/New_York"`). You can mention the Mac's current zone (`readlink /etc/localtime`, the part after `zoneinfo/`) as an option. Save it as an IANA name (e.g. `America/Chicago`, `America/Los_Angeles`, `Europe/London`). Then confirm the brief time and check times, which are in that zone (defaults: brief 6:00, checks every 30 min from 7:00 to 10:00). Many markets readers like 5:00–6:00 AM Eastern, since news comes out early.
+6. Run `bash scripts/install.sh`. It checks requirements, builds the readers and Brief Notifier, and schedules everything. If it reports something missing, give the user the exact command.
+7. Offer a test run: `bash scripts/run_brief.sh --force` (takes 5–60 min). Then a test notification: `bash scripts/notify.sh "Morning Brief" "Test notification" "<path to the new brief>"`.
+8. From then on, follow `CLAUDE.md` in the folder.
+
+**Update** (a newer `Morning Brief.md` is in the folder): run `python3 scripts/mb_install.py "Morning Brief.md"`, then `bash scripts/install.sh`. Your profile, coverage and settings are kept. Changed tool files are backed up to `.backup/`. If `config/settings.sh` has no `TIMEZONE` line (installs before 1.9), ask which time zone they want (Eastern is the default, their old schedule followed the Mac's clock) and add `TIMEZONE="..."` at the top before running install.sh. Tell the user what changed, using the Changelog.
+
+**Personalizing:** everything about the user goes in `config/profile.md` and `config/coverage.txt`. Don't put personal details into the scripts or prompts. That's what keeps this file shareable.
+
+## Files
+| File | What it does |
+|---|---|
+| `CLAUDE.md` | Rules for Claude in this folder |
+| `config/profile.md` | Who you are and what you follow (yours, never overwritten) |
+| `config/coverage.txt` | Companies covered (yours) |
+| `config/settings.sh` | Time zone, times, models, the app that opens briefs (yours) |
+| `config/brief_prompt.md`, `config/update_prompt.md` | What the brief and the follow-up checks look like |
+| `scripts/run_brief.sh` | Writes the brief (scheduled) |
+| `scripts/check_updates.sh` | Follow-up checks (scheduled) |
+| `scripts/build_prompt.py` | Fills the prompts with your profile, calendar, reminders |
+| `scripts/cal_events.swift`, `scripts/reminders.swift` | Read-only Calendar and Reminders readers |
+| `scripts/assignments.py` | Optional `.ics` assignment feed (e.g. Canvas) |
+| `scripts/notify.sh`, `notifier/BriefNotifier.swift` | Notifications that open the brief when clicked |
+| `scripts/install.sh`, `scripts/uninstall.sh` | Set up / stop the schedule |
+| `scripts/mb_install.py` | Unpacks this file |
+
+## Changelog
+- **1.9** (2026-12-01): Time zones: brief and checks run in your chosen time zone (default Eastern) even when the Mac changes zones; setup asks for it
+- **1.8** (2026-11-24): Research Agent: CRA 2.10
+- **1.7** (2026-11-24): Research Agent: CRA 2.9
+- **1.6** (2026-11-24): Research Agent: CRA 2.8
+- **1.5** (2026-11-24): Research Agent: CRA 2.7
+- **1.4** (2026-11-24): Research Agent: CRA 2.6
+- **1.3** (2026-11-24): Research Agent: CRA 2.5
+- **1.2** (2026-11-24): Research Agent: CRA 2.4 (coverage sector reorg)
+- **1.1** (2026-11-23): Optional WEEKLY_EDITION_TIME: run the weekly edition later (e.g. 11:00) with no follow-up checks that day.
+- **1.0** (2026-11-23): First version: daily brief, follow-up checks 7–10 AM, Brief Notifier (click opens the brief in VS Code), About Me import.
+
+## Embedded files
+Each file below is one block. Don't edit them here. Edit the installed copies, or get a newer version of this file.
+
+
+<!-- mb:file path="scripts/mb_install.py" kind="script" sha256="c7ad8ccd42043f1595a794eceae00d0d5673dd1aad60457244d95141a30cb292" -->
+`````python
+"""Installs or updates Morning Brief from the single-file package.
+Usage: python3 scripts/mb_install.py "<path to Morning Brief.md>" [<target folder>]
+- Unpacks every embedded file into the target folder (default: the folder the .md is in).
+- Your files (profile, coverage list, settings) are only written if they don't exist yet. They're never overwritten.
+- Changed tool files are backed up to .backup/<timestamp>/ before being replaced.
+- Checks each file against its sha256 so a damaged copy is caught.
+"""
+import sys, os, re, hashlib, shutil, datetime
+
+src = sys.argv[1]
+target = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else os.path.dirname(os.path.abspath(src)))
+text = open(src, encoding='utf-8').read()
+F = '`' * 5  # code fence used around each embedded file
+pat = re.compile(r'<!-- mb:file path="([^"]+)" kind="([^"]+)" sha256="([0-9a-f]{64})" -->\n' + F + r'[a-z]*\n(.*?)\n' + F + r'\n', re.S)
+stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
+done = {'new': [], 'updated': [], 'same': [], 'kept': []}
+files = pat.findall(text)
+if not files:
+    sys.exit('No embedded files found. Is this the Morning Brief package?')
+for path, kind, sha, body in files:
+    body += '\n'
+    if hashlib.sha256(body.encode()).hexdigest() != sha:
+        sys.exit(f'Checksum mismatch for {path}. The package is damaged. Get a fresh copy of Morning Brief.md.')
+    dest = os.path.join(target, path)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    if os.path.exists(dest):
+        old = open(dest, encoding='utf-8').read()
+        if old == body: done['same'].append(path); continue
+        if kind == 'user': done['kept'].append(path); continue
+        bak = os.path.join(target, '.backup', stamp, path)
+        os.makedirs(os.path.dirname(bak), exist_ok=True); shutil.copy2(dest, bak)
+        done['updated'].append(path)
+    else:
+        done['new'].append(path)
+    open(dest, 'w', encoding='utf-8').write(body)
+    if path.endswith('.sh'): os.chmod(dest, 0o755)
+for d in ('Brief Archives', 'logs'): os.makedirs(os.path.join(target, d), exist_ok=True)
+v = re.search(r'\*\*Version: ([\d.]+)\*\*', text)
+open(os.path.join(target, '.mb_version'), 'w').write((v.group(1) if v else '?') + '\n')
+print(f'Morning Brief {v.group(1) if v else ""} -> {target}')
+for k, label in (('new', 'added'), ('updated', 'updated (old copy in .backup/' + stamp + ')'), ('kept', 'kept yours'), ('same', 'unchanged')):
+    if done[k]: print(f'  {label}: {len(done[k])}' + ('' if k == 'same' else ': ' + ', '.join(done[k])))
+print('Next: fill in config/profile.md and config/coverage.txt, then run: bash scripts/install.sh')
+`````
+
+<!-- mb:file path="CLAUDE.md" kind="rules" sha256="cf2307e8f3a8bd1850f54b86c246d094d2f11beecc6c3064c465564c7d6ac3c0" -->
+`````markdown
+# Morning Brief
+
+This folder writes a morning brief every day and checks for breaking news through the morning. Installed from `Morning Brief.md` (the single-file package). Rules for Claude working in this folder:
+
+## When I say "morning brief"
+1. Read `Morning Brief -- <today>.md` and give me the TL;DR, then anything I ask about. If it has `## Updates since this morning` at the top, lead with those. Older briefs are in `Brief Archives/`.
+2. If today's file doesn't exist yet, run `bash scripts/run_brief.sh` (5–60 min). Check `logs/run.log` if it fails. `--force` redoes today's brief (and drops its updates).
+3. Run a follow-up check now: `bash scripts/check_updates.sh --now`.
+
+## Changing things
+- What's covered and how it's written: `config/profile.md` (who I am, what I follow, extra sections, style, compliance lines, standing notes) and `config/coverage.txt` (tickers).
+- When I say "don't flag X again", add a dated line under Standing notes in `config/profile.md`.
+- The brief's structure: `config/brief_prompt.md`. The follow-up checks: `config/update_prompt.md`.
+- Time zone, times and models: `config/settings.sh`, then `bash scripts/install.sh` to reschedule. All times are in `TIMEZONE` (default Eastern, `America/New_York`), wherever the Mac is. For "switch to Pacific" etc., change `TIMEZONE` to the IANA name (`America/Los_Angeles`).
+- Optional assignment feed: paste a Canvas (or any) `.ics` calendar feed URL into `config/assignment_feed_url.txt`. It's a private link, so keep it local.
+
+## Safeguards
+- Never create, edit or delete anything in my calendar, Reminders or notes as part of the brief unless I say so in that same message. Suggestions go in the brief, never actions.
+- Enforced in code: the brief's Claude runs with web search and web fetch only (no files, shell or connectors). `run_brief.sh` refuses to run if the calendar/reminder readers ever contain a write call.
+- Public sources only. Every number needs a source. No personal details in web searches.
+- The only files this writes: briefs in this folder, `Brief Archives/`, and `logs/`.
+`````
+
+<!-- mb:file path="config/profile.md" kind="user" sha256="c66e6ffa151c05848fcf0fd3d070c88589a626006d49d495834befdf56576a73" -->
+`````markdown
+# Profile
+
+The brief reads this whole file every morning. Fill it in, or have Claude fill it from an About Me file ("Fill my profile from About Me.md"). Short bullets are best. Leave a section empty if it doesn't apply.
+
+## Who I am
+- Role (job, school, team):
+- What I'm working toward:
+
+## What I follow
+- Sectors and themes (e.g. semiconductors, AI infrastructure, optical networking):
+- Markets and macro I care about (e.g. S&P 500, Nasdaq, SOX, 10Y yield, Fed):
+
+## Extra sections I want in the brief (optional)
+Each bullet becomes its own section after Markets & macro. Say what to search for and how to judge what's new.
+- (example) Job postings: Summer 2028 equity research internships at banks and funds. Label each Confirmed (firm site) or Unconfirmed.
+
+## How I like it written
+- (example) Blunt, skimmable bullets. No filler. No semicolons.
+
+## Compliance lines (optional)
+- (example) Never use or cite my employer's research.
+
+## Standing notes
+Things already handled, or how to treat recurring items. Claude adds a dated line here when you say "don't flag X again".
+-
+`````
+
+<!-- mb:file path="config/coverage.txt" kind="user" sha256="6e72e8f73fa2d98283edcc5bca2c2232e15b0864e76421fcd08487fe89c86687" -->
+`````text
+# Companies the brief covers in section 1. One per line: TICKER Company name
+# Example:
+# NVDA NVIDIA
+# ANET Arista Networks
+`````
+
+<!-- mb:file path="config/settings.sh" kind="user" sha256="0e0c0ae55442b7f71e6d765c896315668c06d3948dcc98ea3958f6b2c04f6919" -->
+`````bash
+# Morning Brief settings. After changing a time or the time zone, run: bash scripts/install.sh
+TIMEZONE="America/New_York"                                   # every time below is in this zone, wherever the Mac is (IANA name, e.g.
+                                                              # America/Chicago, America/Denver, America/Los_Angeles, Europe/London). Daylight saving is automatic
+BRIEF_TIME="06:00"                                            # when the full brief runs (24h, in TIMEZONE; rounds up to the next quarter hour)
+UPDATE_TIMES="07:00 07:30 08:00 08:30 09:00 09:30 10:00"     # follow-up checks for breaking news ("" = none)
+UPDATE_WINDOW_END="10:30"                                     # a check that lands later than this (Mac was asleep) skips itself
+BRIEF_MODEL="claude-opus-5-5"                                 # model for the full brief
+UPDATE_MODEL="claude-sonnet-5-5"                              # model for the quick follow-up checks
+BRIEF_TIME_LIMIT_MIN=50                                       # hard stop for a weekday brief
+WEEKLY_EDITION_DAY=6                                          # 1=Mon ... 7=Sun. That day's brief covers the whole week ("" = off)
+WEEKLY_EDITION_TIME=""                                        # e.g. "11:00": the weekly edition runs later and skips follow-up checks ("" = same time as BRIEF_TIME)
+CALENDAR_DAYS=7                                               # calendar look-ahead
+OPEN_WITH="Visual Studio Code"                                # app that opens the brief when you click a notification (falls back to the default app)
+PYTHON="python3"
+LABEL_PREFIX="com.user.morning-brief"                         # launchd job names
+`````
+
+<!-- mb:file path="config/brief_prompt.md" kind="config" sha256="4394c4a4a129ce5fe357ecc0bf6bfd647fc55762eb06285ae3fe02486ad67ada" -->
+`````markdown
+You are writing a morning brief for {{TODAY_LONG}}. The reader's profile is below. Read it first: it says who they are, what they follow, any extra sections they want, how they like things written, and any compliance lines. They read this once, first thing in the morning. Make it skimmable: bullets, short lines, no essays, no filler.
+
+Use web search for every news section. Today is {{TODAY}} ({{WEEKDAY}}). Focus on the last ~24 hours (on Monday, cover since Friday's close. On Sunday, keep it short: anything since Saturday plus a look-ahead to the week).
+{{EDITION}}
+
+# Reader profile
+{{PROFILE}}
+
+# Hard rules
+- Public sources only. Follow every compliance line in the profile.
+- Every number (price move, %, $ figure, date) must come from a source you actually found today, and the cited link must be the page that states it. If you can't verify a number, leave it out. Never guess. Prefer primary sources (company releases, SEC filings, exchange data, Reuters/Bloomberg/AP/CNBC) over aggregators.
+- No links in the body. End each sourced bullet with numbered references like [1] or [2][3]. Number sources in order of first use, and reuse a number when citing the same page again.
+- Never put the reader's name, school, employer, email or any personal detail into a search query.
+- If a company has no material news, don't invent any. List it in a "No material news" line.
+- Follow the profile's writing preferences. If it has none: plain words, no semicolons, precise technical terms.
+
+# Output format (markdown, these sections in this order)
+
+The first line must be `# Morning Brief — {{TODAY_LONG}}`. Then a 2–3 bullet **TL;DR**: the most important things today across all sections.
+
+## 1. Coverage
+Companies: {{COVERAGE}}
+- One bullet per company with real news: earnings/guidance, moves of ±3% or more with the reason, M&A, product launches, customer wins, management changes, filings. Bold the ticker.
+- Flag earnings dates in the next 14 days.
+- End with: "No material news: TICK, TICK, ..."
+(If no companies are listed, skip this section.)
+
+## 2. Sectors & themes
+The sectors and themes from the profile. 3–6 bullets of the biggest developments. Skip any topic with no news.
+
+## 3. Markets & macro
+- Major indexes from the profile (default: S&P 500, Nasdaq): last close and futures/premarket if available.
+- 10Y yield, dollar, oil if notable. Fed speakers, rate expectations, FOMC timing.
+- Data releases today and this week, with times.
+- Biggest general market movers and why.
+
+## Extra sections from the profile
+One `## ` section per bullet under "Extra sections I want in the brief", numbered after section 3, following its instructions. Skip this if there are none.
+
+## Today's schedule
+From the calendar below. Today's events in time order: `- 10:30 AM–11:35 AM: Title (Location)`. Note conflicts or back-to-backs. Leave out events that are clearly someone else's (shared family calendars).
+
+## Prep & to-dos
+3–8 bullets for the next ~5 days, most urgent first: meetings that need prep (suggest 1–2 things to read, using today's news when relevant), assignments and deadlines (with days left), reminders, travel. Follow the profile's standing notes. Don't repeat today's schedule.
+
+## Sources
+A numbered list matching the [n] references, one per line: `1. [Publisher: short headline](url)`. Every [n] in the body must appear here, and every source here must be cited.
+
+# Last line
+After Sources, output one final line in exactly this form (it becomes a Mac notification and is removed from the file):
+NOTIFY: <one sentence, under 100 characters, with the single most important thing>
+
+# Context
+Calendar (today through the next {{CALENDAR_DAYS}} days. Columns: date, start, end, calendar, title, location, notes):
+{{CALENDAR}}
+
+Reminders with due dates:
+{{REMINDERS}}
+
+Assignment feed (may be empty):
+{{ASSIGNMENTS}}
+
+Yesterday's brief, TL;DR only (to avoid repeating stale news):
+{{PREV_TLDR}}
+`````
+
+<!-- mb:file path="config/update_prompt.md" kind="config" sha256="c906bae4eca7770400feddad9a79e532f9c4e77b7bb9d6b9135a458cf313a416" -->
+`````markdown
+You are doing a quick follow-up check on this morning's brief. It's {{NOW}} on {{TODAY_LONG}}. The reader already read the brief below. Your only job is to catch anything big that broke after it was written, so they don't miss it (example: a CEO reinstated overnight, a deal announced at 8 AM, a covered stock gapping 10% on news).
+
+Last check: {{LAST_CHECK}}. Focus on news since then, but anything material that is NOT already in the brief or its earlier updates counts.
+
+# The reader's profile
+{{PROFILE}}
+
+# The brief they already read (including earlier updates at the top)
+<brief>
+{{BRIEF}}
+</brief>
+
+# What counts (high bar, most checks should find nothing)
+- A covered company: earnings or guidance, M&A, CEO/CFO change, big customer win or loss, regulatory action, or a move of about ±5% or more with a new reason the brief doesn't give.
+- Markets: a major index moving about ±1.5% or more on new news, a surprise data release or Fed headline, a big geopolitical or tariff headline that moves markets.
+- A major development in the profile's sectors and themes, or in one of its extra sections.
+- Updated prices on a story already in the brief do NOT count unless the move changed a lot.
+
+Covered companies: {{COVERAGE}}
+
+# How to check (always do this, never answer from memory)
+Do at least these 4 searches, then up to about 6 more to follow anything that looks new:
+1. Top stock market news right now (today's date in the query), plus index moves today.
+2. News today in the profile's main sector.
+3. News today on the covered companies with the biggest stories in the brief.
+4. Today's news on the 2–3 stories in the brief's TL;DR (big stories change fast).
+Compare with the brief. Only report what's new.
+
+# Hard rules
+- About 10 web searches total. Then stop.
+- Public sources only. Follow every compliance line in the profile.
+- Every number must come from a page you found today. Put the source as a short markdown link at the end of the bullet, like `([Reuters](https://...))`.
+- Never put personal details into a search query. Don't repeat anything already in the brief or its updates. Bold tickers.
+
+# Output (exactly one of these two, nothing else, no preamble)
+If nothing new clears the bar, output exactly this one line:
+NO_UPDATE
+
+Otherwise output:
+NOTIFY: <one sentence under 100 characters with the single most important new thing>
+- <bullet>
+- <bullet>
+(1–5 bullets, most important first.)
+
+Start now with search 1. Do not output anything until you have done at least 4 searches.
+`````
+
+<!-- mb:file path="scripts/run_brief.sh" kind="script" sha256="b0bc632f210df5150a23cef4659a815199bcd72789ddb2aee54f99fc46ada66e" -->
+`````bash
+#!/bin/bash
+# Morning Brief: gathers the calendar, reminders and an optional assignment feed, then has Claude (headless,
+# web search only) write "Morning Brief -- YYYY-MM-DD.md" in this folder and sends a notification.
+# Older briefs move to "Brief Archives/<year>/<Mon'YY>/" first. Scheduled by launchd (scripts/install.sh).
+# Runs at BRIEF_TIME in TIMEZONE (config/settings.sh), wherever the Mac is: launchd wakes this every 15 min with
+# --scheduled and the time gate below decides. Run by hand: bash scripts/run_brief.sh   (add --force to redo today's)
+set -uo pipefail
+export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH"
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "$DIR/config/settings.sh"
+# Everything (dates, "today", the weekly-edition day, calendar, reminders) uses the chosen time zone.
+export TZ="${TIMEZONE:-America/New_York}"
+TODAY="$(date +%Y-%m-%d)"
+OUT="$DIR/Morning Brief -- $TODAY.md"
+mkdir -p "$DIR/Brief Archives" "$DIR/logs"
+
+# Scheduled wake-ups: run once per day, at the first wake-up at or after the brief time (the weekly edition's time
+# on that day, if set). Silent otherwise. If the Mac was asleep, the next wake-up runs it. One automatic attempt
+# per day (logs/last_attempt), so a failure doesn't retry every 15 min. Run by hand to retry.
+if [[ " $* " == *" --scheduled "* ]]; then
+  t="$BRIEF_TIME"
+  [ -n "${WEEKLY_EDITION_TIME:-}" ] && [ "$(date +%u)" = "${WEEKLY_EDITION_DAY:-}" ] && t="$WEEKLY_EDITION_TIME"
+  [ "$((10#$(date +%H%M)))" -ge "$((10#$(echo "$t" | tr -d :)))" ] || exit 0
+  [ -s "$OUT" ] && exit 0
+  [ "$(cat "$DIR/logs/last_attempt" 2>/dev/null)" = "$TODAY" ] && exit 0
+  echo "$TODAY" > "$DIR/logs/last_attempt"
+fi
+exec >> "$DIR/logs/run.log" 2>&1
+echo "=== $(date) start"
+
+# Keep only today's brief in the main folder.
+for f in "$DIR"/Morning\ Brief\ --\ *.md; do
+  [ -e "$f" ] || continue
+  d="$(basename "$f" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -1)"
+  [ -n "$d" ] && [ "$d" != "$TODAY" ] || continue
+  dest="$DIR/Brief Archives/${d:0:4}/$(date -j -f %Y-%m-%d "$d" "+%b'%y")"
+  mkdir -p "$dest" && mv -n "$f" "$dest/" && echo "archived $(basename "$f")"
+done
+if [ -s "$OUT" ] && [[ " $* " != *" --force "* ]]; then echo "already have today's brief, skipping"; exit 0; fi
+
+# SAFEGUARD: the calendar and reminder readers must stay read-only.
+if grep -nE '\.(save|remove|commit)\(|saveCalendar|removeCalendar|saveReminder' "$DIR/scripts/cal_events.swift" "$DIR/scripts/reminders.swift"; then
+  echo "BLOCKED: a calendar/reminders reader contains a write call."; bash "$DIR/scripts/notify.sh" "Morning Brief" "Blocked: a reader has write code. See logs/run.log."; exit 3
+fi
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+"$DIR/scripts/cal_events" "${CALENDAR_DAYS:-7}" > "$TMP/cal.tsv" 2>/dev/null || true
+"$DIR/scripts/reminders" 14 > "$TMP/rem.tsv" 2>/dev/null || true
+"$PYTHON" "$DIR/scripts/assignments.py" "$DIR/config/assignment_feed_url.txt" > "$TMP/asg.txt" 2>/dev/null || true
+grep -q ACCESS_DENIED "$TMP/cal.tsv" && echo "(Calendar access denied: allow it in System Settings > Privacy & Security > Calendars)" > "$TMP/cal.tsv"
+"$PYTHON" "$DIR/scripts/build_prompt.py" brief "$DIR" "$TMP/cal.tsv" "$TMP/rem.tsv" "$TMP/asg.txt" > "$TMP/prompt.md"
+
+# SAFEGUARD: the brief's Claude gets web search and web fetch only. No files, shell or connectors,
+# so it can't change the calendar, reminders, notes or any file.
+cd "$TMP" || exit 1
+claude -p --model "$BRIEF_MODEL" --tools "WebSearch,WebFetch" --allowedTools "WebSearch,WebFetch" \
+    --disallowedTools "Bash,Edit,Write,NotebookEdit,Read" --strict-mcp-config \
+    < "$TMP/prompt.md" > "$TMP/brief.md" 2> "$TMP/claude.err" &
+pid=$!
+limit=$(( ${BRIEF_TIME_LIMIT_MIN:-50} * 60 ))
+[ "$(date +%u)" = "${WEEKLY_EDITION_DAY:-}" ] && limit=14400   # weekly edition: 4-hour safety net only
+( sleep "$limit"; if ps -p "$pid" -o command= | grep -q claude; then kill "$pid"; fi ) 2>/dev/null & watchdog=$!
+wait "$pid"; status=$?
+kill "$watchdog" 2>/dev/null; wait "$watchdog" 2>/dev/null
+
+if [ "$status" -ne 0 ] || ! grep -q '^# Morning Brief' "$TMP/brief.md"; then
+  echo "claude failed (status $status): $(head -c 500 "$TMP/claude.err")"
+  bash "$DIR/scripts/notify.sh" "Morning Brief" "The brief failed this morning. See logs/run.log."
+  exit 1
+fi
+note="$(grep '^NOTIFY:' "$TMP/brief.md" | tail -1 | sed 's/^NOTIFY: *//' | cut -c1-140)"
+awk 'f || /^# Morning Brief/ {f=1; print}' "$TMP/brief.md" | grep -v '^NOTIFY:' > "$OUT"
+echo "$TODAY|$(date '+%-I:%M %p') (when the brief was written)" > "$DIR/logs/last_check"
+echo "wrote $OUT"
+bash "$DIR/scripts/notify.sh" "Morning Brief ready" "${note:-Your brief is ready.}" "$OUT"
+echo "=== $(date) done"
+`````
+
+<!-- mb:file path="scripts/check_updates.sh" kind="script" sha256="a87d4f50a773110d3829029f925c74ce0e7e6fa31056ba2f359ac7d4082835d5" -->
+`````bash
+#!/bin/bash
+# Follow-up checks after the brief (UPDATE_TIMES in config/settings.sh, in TIMEZONE, wherever the Mac is).
+# launchd wakes this every 15 min and the gate below runs each check time once. A quick Claude (web search only)
+# looks for big news the brief doesn't have. If it finds any, it goes at the top of today's brief under
+# "## Updates since this morning" (newest first) and a notification is sent. Clicking it opens the brief.
+# Run by hand: bash scripts/check_updates.sh --now
+set -uo pipefail
+export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH"
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "$DIR/config/settings.sh"
+export TZ="${TIMEZONE:-America/New_York}"
+TODAY="$(date +%Y-%m-%d)"
+OUT="$DIR/Morning Brief -- $TODAY.md"
+STATE="$DIR/logs/last_check"
+mkdir -p "$DIR/logs"
+
+# Gate (skipped with --now): find the latest check time that has passed today. Run it once, unless it's past
+# UPDATE_WINDOW_END (the Mac was asleep) or the weekly edition runs later today. Silent otherwise.
+if [[ " $* " != *" --now "* ]]; then
+  hm=$((10#$(date +%H%M))); end=$((10#$(echo "${UPDATE_WINDOW_END:-10:30}" | tr -d :))); due=""
+  for s in ${UPDATE_TIMES:-}; do [ "$((10#$(echo "$s" | tr -d :)))" -le "$hm" ] && due="$s"; done
+  [ -n "$due" ] && [ "$hm" -le "$end" ] || exit 0
+  [ -n "${WEEKLY_EDITION_TIME:-}" ] && [ "$(date +%u)" = "${WEEKLY_EDITION_DAY:-}" ] && exit 0
+  [ "$(cat "$DIR/logs/last_slot" 2>/dev/null)" = "$TODAY $due" ] && exit 0
+  echo "$TODAY $due" > "$DIR/logs/last_slot"
+fi
+exec >> "$DIR/logs/updates.log" 2>&1
+echo "=== $(date) check"
+[ -s "$OUT" ] || { echo "no brief yet, skipping"; exit 0; }
+pgrep -f "$DIR/scripts/run_brief.sh" >/dev/null && { echo "brief still running, skipping"; exit 0; }
+LOCK="$DIR/logs/.check.lock"
+mkdir "$LOCK" 2>/dev/null || { echo "another check is running, skipping"; exit 0; }
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP" "$LOCK"' EXIT
+
+last="when the brief was written this morning"
+[ -s "$STATE" ] && [ "$(cut -d'|' -f1 "$STATE")" = "$TODAY" ] && last="$(cut -d'|' -f2 "$STATE")"
+"$PYTHON" "$DIR/scripts/build_prompt.py" update "$DIR" "$OUT" "$last" > "$TMP/prompt.md"
+stamp="$(date '+%-I:%M %p')"
+
+# SAFEGUARD: web search and web fetch only, same as the brief.
+cd "$TMP" || exit 1
+claude -p --model "$UPDATE_MODEL" --tools "WebSearch,WebFetch" --allowedTools "WebSearch,WebFetch" \
+    --disallowedTools "Bash,Edit,Write,NotebookEdit,Read" --strict-mcp-config \
+    < "$TMP/prompt.md" > "$TMP/upd.md" 2> "$TMP/claude.err" &
+pid=$!
+( sleep 900; if ps -p "$pid" -o command= | grep -q claude; then kill "$pid"; fi ) 2>/dev/null & watchdog=$!
+wait "$pid"; status=$?
+kill "$watchdog" 2>/dev/null; wait "$watchdog" 2>/dev/null
+[ "$status" -eq 0 ] || { echo "claude failed (status $status): $(head -c 300 "$TMP/claude.err")"; exit 1; }
+echo "$TODAY|$stamp" > "$STATE"
+
+if grep -q "^NO_UPDATE" "$TMP/upd.md" || ! grep -q "^- " "$TMP/upd.md"; then echo "no update"; exit 0; fi
+note="$(grep '^NOTIFY:' "$TMP/upd.md" | tail -1 | sed 's/^NOTIFY: *//' | cut -c1-140)"
+awk '/^- /{f=1} f && (/^- / || /^  /)' "$TMP/upd.md" > "$TMP/bullets.md"
+"$PYTHON" - "$OUT" "$TMP/bullets.md" "$stamp" <<'PY'
+import sys
+path, bullets, stamp = sys.argv[1:4]
+t = open(path, encoding='utf-8').read()
+block = f"### {stamp}\n\n{open(bullets, encoding='utf-8').read().strip()}\n\n"
+H = "## Updates since this morning\n\n"
+if H in t:
+    t = t.replace(H, H + block, 1)
+else:
+    first, _, rest = t.partition("\n")
+    t = f"{first}\n\n{H}{block}{rest.lstrip(chr(10))}"
+open(path, 'w', encoding='utf-8').write(t)
+PY
+echo "added update at $stamp: $note"
+bash "$DIR/scripts/notify.sh" "Morning Brief update · $stamp" "${note:-Something new came up.}" "$OUT"
+`````
+
+<!-- mb:file path="scripts/build_prompt.py" kind="script" sha256="441e3d7a71d47d74f823bc323447b2cc3f92709614c5e2522a416010b89ed315" -->
+`````python
+"""Fills config/brief_prompt.md (or config/update_prompt.md) and prints the finished prompt.
+Usage:
+  python3 build_prompt.py brief  <folder> <calendar.tsv> <reminders.tsv> <assignments.txt>
+  python3 build_prompt.py update <folder> <brief.md> "<last check>"
+"""
+import sys, os, re, glob, datetime
+
+mode, folder = sys.argv[1], sys.argv[2]
+read = lambda p: open(p, encoding='utf-8').read().strip() if os.path.exists(p) else ''
+cfg = lambda name: read(os.path.join(folder, 'config', name))
+today = datetime.date.today()
+
+def settings():
+    s = {}
+    for line in cfg('settings.sh').splitlines():
+        m = re.match(r'\s*([A-Z_]+)="?([^"#]*)"?', line)
+        if m: s[m.group(1)] = m.group(2).strip()
+    return s
+
+coverage = [l.split(None, 1) for l in cfg('coverage.txt').splitlines() if l.strip() and not l.startswith('#')]
+cov_txt = ', '.join(f'{c[0]} ({c[1]})' if len(c) > 1 else c[0] for c in coverage) or '(none listed)'
+profile = cfg('profile.md') or '(no profile filled in yet)'
+
+def all_briefs():
+    out = []
+    for p in glob.glob(f'{folder}/Morning Brief -- *.md') + glob.glob(f'{folder}/Brief Archives/**/*.md', recursive=True):
+        m = re.search(r'\d{4}-\d{2}-\d{2}', os.path.basename(p))
+        if m and '(' not in os.path.basename(p): out.append((m.group(0), p))
+    return sorted(out)
+
+if mode == 'brief':
+    cal, rem, asg = sys.argv[3:6]
+    s = settings()
+    earlier = [p for d, p in all_briefs() if d < today.isoformat()]
+    prev = ''
+    if earlier:
+        m = re.search(r'\*\*TL;DR\*\*(.*?)(?=\n## )', read(earlier[-1]), re.S)
+        prev = m.group(1).strip() if m else ''
+    edition = ''
+    wd = s.get('WEEKLY_EDITION_DAY', '')
+    if wd.isdigit() and today.isoweekday() == int(wd):
+        week = []
+        for d, p in all_briefs():
+            dd = datetime.date.fromisoformat(d)
+            if today - datetime.timedelta(days=6) <= dd < today:
+                week.append(f'===== Brief for {dd:%A %b %-d} =====\n' + read(p).split('\n## Sources')[0])
+        edition = ("\n# THIS IS THE WEEKLY EDITION\nToday's brief covers the whole week and is more holistic. Take your time.\n"
+                   "- TL;DR: 3–5 bullets on the week's biggest themes.\n- Coverage: each company's week (move, reason, what to watch next week). Group related names.\n"
+                   "- Sectors: the week's themes and how they connect. Markets: weekly moves, the data that came out, next week's calendar with dates.\n"
+                   "- Schedule: this weekend plus a short day-by-day look at next week. To-dos: next week, most urgent first.\n"
+                   "- Re-check every number with today's sources. The earlier briefs below are for continuity, not a source.\n\n"
+                   "This week's earlier briefs (sources removed):\n" + ('\n\n'.join(week) or '(none)') + '\n')
+    fill = {'TODAY': today.isoformat(), 'WEEKDAY': today.strftime('%A'), 'TODAY_LONG': today.strftime('%A, %B %-d, %Y'),
+            'EDITION': edition, 'PROFILE': profile, 'COVERAGE': cov_txt, 'CALENDAR_DAYS': s.get('CALENDAR_DAYS', '7'),
+            'CALENDAR': read(cal) or '(no events)', 'REMINDERS': read(rem) or '(none)', 'ASSIGNMENTS': read(asg) or '(none)',
+            'PREV_TLDR': prev or '(no earlier brief)'}
+    out = cfg('brief_prompt.md')
+else:
+    brief, last = sys.argv[3], sys.argv[4]
+    now = datetime.datetime.now()
+    fill = {'NOW': now.strftime('%-I:%M %p'), 'TODAY_LONG': now.strftime('%A, %B %-d, %Y'), 'LAST_CHECK': last,
+            'PROFILE': profile, 'COVERAGE': cov_txt, 'BRIEF': read(brief)}
+    out = cfg('update_prompt.md')
+for k, v in fill.items():
+    out = out.replace('{{' + k + '}}', v)
+print(out)
+`````
+
+<!-- mb:file path="scripts/cal_events.swift" kind="script" sha256="275f249a53bf619af465ec4439b477b3a9fae49faea7f03c73648b06fab8861f" -->
+`````swift
+// Prints Mac Calendar events from today through N days ahead (default 7) as tab-separated lines:
+// date, start, end, calendar, title, location, notes(first 150 chars). Expands recurring events.
+import EventKit
+import Foundation
+
+let days = CommandLine.arguments.count > 1 ? Int(CommandLine.arguments[1]) ?? 7 : 7
+let store = EKEventStore()
+let sem = DispatchSemaphore(value: 0)
+var granted = false
+if #available(macOS 14.0, *) {
+    store.requestFullAccessToEvents { ok, _ in granted = ok; sem.signal() }
+} else {
+    store.requestAccess(to: .event) { ok, _ in granted = ok; sem.signal() }
+}
+sem.wait()
+guard granted else { print("CALENDAR_ACCESS_DENIED"); exit(2) }
+
+let cal = Calendar.current
+let start = cal.startOfDay(for: Date())
+let end = cal.date(byAdding: .day, value: days + 1, to: start)!
+let skip: Set<String> = ["Siri Suggestions", "Birthdays"]
+let cals = store.calendars(for: .event).filter { !skip.contains($0.title) }
+// Sort so that, at the same start time, Google/iCloud copies come before Exchange (Outlook) copies.
+let events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: cals))
+    .sorted { a, b in
+        if a.startDate != b.startDate { return a.startDate < b.startDate }
+        return (a.calendar.source.sourceType == .exchange ? 1 : 0) < (b.calendar.source.sourceType == .exchange ? 1 : 0)
+    }
+
+let d = DateFormatter(); d.dateFormat = "EEE yyyy-MM-dd"
+let t = DateFormatter(); t.dateFormat = "h:mm a"
+var seen = Set<String>()
+var timedKept: [EKEvent] = []
+for e in events {
+    let key = "\(e.title ?? "")|\(e.startDate!)"
+    if seen.contains(key) { continue }; seen.insert(key)   // same event on two synced calendars
+    // Same meeting on two accounts under different names (e.g. a Google invite and an Outlook invite
+    // with different titles): same start AND end, different account -> keep the first (non-Exchange) copy.
+    if !e.isAllDay {
+        if timedKept.contains(where: { $0.startDate == e.startDate && $0.endDate == e.endDate
+                                       && $0.calendar.source.sourceIdentifier != e.calendar.source.sourceIdentifier }) { continue }
+        timedKept.append(e)
+    }
+    let s = e.isAllDay ? "all-day" : t.string(from: e.startDate)
+    let f = e.isAllDay ? "" : t.string(from: e.endDate)
+    let notes = (e.notes ?? "").replacingOccurrences(of: "\n", with: " ").prefix(150)
+    let fields = [d.string(from: e.startDate), s, f, e.calendar.title, e.title ?? "", e.location ?? "", String(notes)]
+    print(fields.map { $0.replacingOccurrences(of: "\t", with: " ") }.joined(separator: "\t"))
+}
+`````
+
+<!-- mb:file path="scripts/reminders.swift" kind="script" sha256="a3043b46af85242f580bb6690459fc49e17d2305294e6be99992cdc6e849bd71" -->
+`````swift
+// Prints incomplete Reminders due within N days (default 14), plus overdue ones, tab-separated:
+// due date, list, title, notes(first 150 chars). Reminders with no due date are skipped.
+import EventKit
+import Foundation
+let days = CommandLine.arguments.count > 1 ? Int(CommandLine.arguments[1]) ?? 14 : 14
+let store = EKEventStore()
+let sem = DispatchSemaphore(value: 0)
+var granted = false
+if #available(macOS 14.0, *) { store.requestFullAccessToReminders { ok, _ in granted = ok; sem.signal() } }
+else { store.requestAccess(to: .reminder) { ok, _ in granted = ok; sem.signal() } }
+sem.wait()
+guard granted else { print("REMINDERS_ACCESS_DENIED"); exit(2) }
+let end = Calendar.current.date(byAdding: .day, value: days, to: Date())!
+let pred = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: end, calendars: nil)
+var out: [EKReminder] = []
+store.fetchReminders(matching: pred) { r in out = r ?? []; sem.signal() }
+sem.wait()
+let f = DateFormatter(); f.dateFormat = "EEE yyyy-MM-dd h:mm a"
+for r in out.sorted(by: { ($0.dueDateComponents?.date ?? .distantPast) < ($1.dueDateComponents?.date ?? .distantPast) }) {
+    guard let due = r.dueDateComponents.flatMap({ Calendar.current.date(from: $0) }) else { continue }
+    let notes = (r.notes ?? "").replacingOccurrences(of: "\n", with: " ").prefix(150)
+    print([f.string(from: due), r.calendar.title, r.title ?? "", String(notes)].joined(separator: "\t"))
+}
+`````
+
+<!-- mb:file path="scripts/assignments.py" kind="script" sha256="47411cbf7905e6fed244e62f76290bfa6bc2835fb01c29b19b817d001978dba1" -->
+`````python
+"""Optional: reads a Canvas (or any) .ics feed URL from config/assignment_feed_url.txt and prints items due
+in the next 14 days. The URL is a private link, so it stays in this local folder only. Usage: python -I assignments.py <url file>"""
+import sys, os, re, urllib.request, datetime
+p = sys.argv[1]
+if not os.path.exists(p): sys.exit(0)
+url = open(p).read().strip()
+if not url: sys.exit(0)
+try:
+    ics = urllib.request.urlopen(url.replace('webcal://', 'https://'), timeout=30).read().decode('utf-8', 'replace')
+except Exception as e:
+    print(f'(assignment feed failed: {type(e).__name__})'); sys.exit(0)
+ics = re.sub(r'\r?\n[ \t]', '', ics)  # unfold long lines
+today = datetime.date.today(); end = today + datetime.timedelta(days=14)
+rows = []
+for ev in re.findall(r'BEGIN:VEVENT(.*?)END:VEVENT', ics, re.S):
+    m = re.search(r'^DTSTART[^:]*:(\d{8})(?:T(\d{6})(Z?))?', ev, re.M)
+    s = re.search(r'^SUMMARY[^:]*:(.*)$', ev, re.M)
+    if not (m and s): continue
+    if m.group(2):
+        dt = datetime.datetime.strptime(m.group(1) + m.group(2), '%Y%m%d%H%M%S')
+        if m.group(3): dt = dt.replace(tzinfo=datetime.timezone.utc).astimezone().replace(tzinfo=None)  # UTC to local
+        label = f'{dt:%a %Y-%m-%d %-I:%M %p}'; d = dt.date()
+    else:
+        d = datetime.datetime.strptime(m.group(1), '%Y%m%d').date(); label = f'{d:%a %Y-%m-%d} (all day)'
+    if today <= d <= end:
+        rows.append((d, label, s.group(1).strip().replace('\\,', ',')))
+for d, label, s in sorted(rows): print(f'{label}\t{s}')
+`````
+
+<!-- mb:file path="scripts/notify.sh" kind="script" sha256="2c86d48f3873ce952d7966dd58422fbca3341af69deb8350f674bb18a54df89e" -->
+`````bash
+#!/bin/bash
+# Sends a notification through Brief Notifier.app. Clicking it opens the file in OPEN_WITH (config/settings.sh).
+# Usage: notify.sh "<title>" "<message>" ["<file to open on click>"]
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "$DIR/config/settings.sh"
+APP="$HOME/Applications/Brief Notifier.app"
+url="$("$PYTHON" -c 'import sys, urllib.parse as u; print("briefnotifier://notify?" + u.urlencode({"title": sys.argv[1], "body": sys.argv[2], "file": sys.argv[3], "app": sys.argv[4]}, quote_via=u.quote))' "$1" "$2" "${3:-}" "${OPEN_WITH:-}" 2>/dev/null)"
+if [ -d "$APP" ] && [ -n "$url" ] && open -g -a "$APP" "$url"; then exit 0; fi
+# Fallback if the notifier isn't built (clicking this one won't open the brief).
+t="$(printf '%s' "$1" | tr -d '"\\')"; m="$(printf '%s' "$2" | tr -d '"\\')"
+osascript -e "display notification \"$m\" with title \"$t\" sound name \"Glass\""
+`````
+
+<!-- mb:file path="notifier/BriefNotifier.swift" kind="script" sha256="496cc31b952758ce707b82ae5ed941ab92f5f6aed98ea088333bcb6c6b0aedcf" -->
+`````swift
+// Brief Notifier.app: shows the Morning Brief's notifications and opens the brief when one is clicked.
+// Scripts call: open -g -a "~/Applications/Brief Notifier.app" "briefnotifier://notify?title=..&body=..&file=..&app=.."
+// If macOS notifications are off for the app, it shows its own banner in the top-right corner instead
+// (it stays until clicked or closed). It reads nothing and writes nothing except opening the file you click.
+// Built by scripts/install.sh.
+import Cocoa
+import UserNotifications
+
+final class Notifier: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    var openedByURL = false
+    var banners: [NSPanel] = []
+
+    func applicationWillFinishLaunching(_ n: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        // Opened from Finder or Spotlight: open the last brief it notified about.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            if !self.openedByURL, let f = UserDefaults.standard.string(forKey: "lastFile") {
+                self.open(file: f, app: UserDefaults.standard.string(forKey: "openWith") ?? "")
+            }
+        }
+    }
+
+    @objc func handleURL(_ e: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        openedByURL = true
+        guard let s = e.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let u = URLComponents(string: s) else { return }
+        var q: [String: String] = [:]
+        for i in u.queryItems ?? [] { q[i.name] = i.value ?? "" }
+        let file = q["file"] ?? "", app = q["app"] ?? ""
+        if !file.isEmpty { UserDefaults.standard.set(file, forKey: "lastFile") }
+        UserDefaults.standard.set(app, forKey: "openWith")
+        if u.host == "notify" { post(title: q["title"] ?? "Morning Brief", body: q["body"] ?? "", file: file, app: app) }
+        else if !file.isEmpty { open(file: file, app: app) }
+    }
+
+    func post(title: String, body: String, file: String, app: String) {
+        let c = UNMutableNotificationContent()
+        c.title = title; c.body = body; c.sound = UNNotificationSound(named: UNNotificationSoundName("Glass"))
+        c.userInfo = ["file": file, "app": app]
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { s in
+            let allowed = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional
+            center.add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)) { err in
+                if err != nil || !allowed { DispatchQueue.main.async { self.banner(title: title, body: body, file: file, app: app) } }
+            }
+        }
+    }
+
+    func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) { done([.banner, .list, .sound]) }
+
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let info = r.notification.request.content.userInfo
+        openedByURL = true
+        open(file: info["file"] as? String ?? "", app: info["app"] as? String ?? "")
+        done()
+    }
+
+    // Opens the file in the chosen app (e.g. Visual Studio Code), or the default app if that fails.
+    func open(file: String, app: String) {
+        guard !file.isEmpty else { return }
+        let url = URL(fileURLWithPath: file)
+        let byName = ["/Applications", NSHomeDirectory() + "/Applications"].map { URL(fileURLWithPath: "\($0)/\(app).app") }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+        if !app.isEmpty, let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) ?? byName {
+            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, err in
+                if err != nil { NSWorkspace.shared.open(url) }
+            }
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // In-app banner, used when macOS notifications are turned off for this app.
+    func banner(title: String, body: String, file: String, app: String) {
+        let w: CGFloat = 360, h: CGFloat = 78
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: w, height: h), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .statusBar; p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = true
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary]
+        let fx = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: w, height: h))
+        fx.material = .popover; fx.state = .active; fx.blendingMode = .behindWindow
+        fx.wantsLayer = true; fx.layer?.cornerRadius = 16; fx.layer?.masksToBounds = true
+        let icon = NSImageView(frame: NSRect(x: 14, y: (h - 36) / 2, width: 36, height: 36))
+        icon.image = NSImage(systemSymbolName: "newspaper.fill", accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: 26, weight: .regular); icon.contentTintColor = .controlAccentColor
+        let t = NSTextField(labelWithString: title); t.font = .boldSystemFont(ofSize: 13)
+        t.frame = NSRect(x: 60, y: h - 32, width: w - 96, height: 18); t.lineBreakMode = .byTruncatingTail
+        let b = NSTextField(wrappingLabelWithString: body); b.font = .systemFont(ofSize: 12.5); b.textColor = .secondaryLabelColor
+        b.frame = NSRect(x: 60, y: 8, width: w - 76, height: h - 42); b.maximumNumberOfLines = 2; b.lineBreakMode = .byTruncatingTail
+        let close = NSButton(title: "✕", target: self, action: #selector(closeBanner(_:)))
+        close.isBordered = false; close.font = .systemFont(ofSize: 11); close.contentTintColor = .tertiaryLabelColor
+        close.frame = NSRect(x: w - 30, y: h - 28, width: 20, height: 20)
+        let click = Click(frame: fx.bounds) { [weak self, weak p] in
+            if let p { self?.dismiss(p) }
+            self?.open(file: file, app: app)
+        }
+        [icon, t, b, click, close].forEach { fx.addSubview($0) }
+        p.contentView = fx
+        banners.append(p); layout(); p.orderFrontRegardless()
+        NSSound(named: "Glass")?.play()
+    }
+    func layout() {
+        guard let s = NSScreen.main?.visibleFrame else { return }
+        var y = s.maxY - 12
+        for p in banners { y -= p.frame.height; p.setFrameOrigin(NSPoint(x: s.maxX - p.frame.width - 14, y: y)); y -= 10 }
+    }
+    func dismiss(_ p: NSPanel) { p.orderOut(nil); banners.removeAll { $0 === p }; layout() }
+    @objc func closeBanner(_ s: NSButton) { if let p = s.window as? NSPanel { dismiss(p) } }
+}
+
+final class Click: NSView {
+    let action: () -> Void
+    init(frame: NSRect, action: @escaping () -> Void) { self.action = action; super.init(frame: frame) }
+    required init?(coder: NSCoder) { fatalError() }
+    override func mouseDown(with e: NSEvent) { action() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
+let app = NSApplication.shared
+let delegate = Notifier()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()
+`````
+
+<!-- mb:file path="scripts/install.sh" kind="script" sha256="153b864a0be1ab5a6714310d1a80281f4de587b90a29ee6259ad8e063c1bdece" -->
+`````bash
+#!/bin/bash
+# Sets up Morning Brief on this Mac: checks requirements, compiles the calendar/reminder readers, builds
+# Brief Notifier.app (in ~/Applications), and schedules the brief + follow-up checks with launchd.
+# Run again after changing times or the time zone in config/settings.sh. Options: --no-schedule (skip launchd).
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "$DIR/config/settings.sh"
+NOTIFIER_DIR="${NOTIFIER_DIR:-$HOME/Applications}"
+ok() { echo "  ✓ $1"; }; bad() { echo "  ✗ $1"; FAIL=1; }; FAIL=0
+echo "Checking this Mac:"
+case "$DIR" in "$HOME/Desktop"*|"$HOME/Documents"*|"$HOME/Downloads"*)
+  bad "This folder is inside Desktop, Documents or Downloads. macOS blocks scheduled jobs there. Move it (e.g. to ~/Morning Brief) and rerun." ;;
+  *) ok "folder location ($DIR)" ;; esac
+command -v claude >/dev/null && ok "Claude Code (claude)" || bad "Claude Code not found. Install it, sign in, then rerun."
+command -v "$PYTHON" >/dev/null && ok "Python ($PYTHON)" || bad "Python not found. Run: xcode-select --install"
+command -v swiftc >/dev/null && ok "Swift compiler" || bad "Swift not found. Run: xcode-select --install"
+TIMEZONE="${TIMEZONE:-America/New_York}"
+[ -e "/usr/share/zoneinfo/$TIMEZONE" ] && ok "time zone $TIMEZONE (now $(TZ="$TIMEZONE" date '+%-I:%M %p %Z') there)" \
+  || bad "Unknown time zone \"$TIMEZONE\" in config/settings.sh. Use a name like America/New_York or America/Los_Angeles."
+[ "$FAIL" = 0 ] || { echo "Fix the items above, then run: bash scripts/install.sh"; exit 1; }
+
+ARCH="$(uname -m)-apple-macos13.0"   # -target is needed: newer swiftc defaults can build apps that won't open
+echo "Building:"
+swiftc -O -target "$ARCH" "$DIR/scripts/cal_events.swift" -o "$DIR/scripts/cal_events" && ok "calendar reader"
+swiftc -O -target "$ARCH" "$DIR/scripts/reminders.swift" -o "$DIR/scripts/reminders" && ok "reminders reader"
+APP="$NOTIFIER_DIR/Brief Notifier.app"
+mkdir -p "$APP/Contents/MacOS"
+swiftc -O -target "$ARCH" "$DIR/notifier/BriefNotifier.swift" -framework Cocoa -framework UserNotifications -o "$APP/Contents/MacOS/BriefNotifier"
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Brief Notifier</string>
+  <key>CFBundleIdentifier</key><string>local.morning-brief.notifier</string>
+  <key>CFBundleExecutable</key><string>BriefNotifier</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>Brief Notifier</string>
+    <key>CFBundleURLSchemes</key><array><string>briefnotifier</string></array>
+  </dict></array>
+</dict></plist>
+PLIST
+codesign --force -s - "$APP" >/dev/null 2>&1 || true
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2>/dev/null || true
+ok "Brief Notifier.app ($APP)"
+chmod +x "$DIR"/scripts/*.sh
+
+if [[ " $* " != *" --no-schedule "* ]]; then
+  echo "Scheduling:"
+  LA="$HOME/Library/LaunchAgents"; mkdir -p "$LA" "$DIR/logs"
+  # launchd only knows the Mac's local clock, so both jobs wake every 15 min and the scripts decide using
+  # TIMEZONE (config/settings.sh). The brief and checks keep their times even when the Mac changes time zone.
+  write_job() {  # label, script, extra argument
+    cat > "$LA/$1.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$1</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$DIR/scripts/$2</string>$3</array>
+  <key>StartCalendarInterval</key><array>
+    <dict><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Minute</key><integer>45</integer></dict>
+  </array>
+  <key>StandardOutPath</key><string>$DIR/logs/launchd.log</string>
+  <key>StandardErrorPath</key><string>$DIR/logs/launchd.log</string>
+</dict></plist>
+EOF
+    launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$LA/$1.plist"
+  }
+  write_job "$LABEL_PREFIX" run_brief.sh "<string>--scheduled</string>"
+  if [ -n "${WEEKLY_EDITION_TIME:-}" ] && [ -n "${WEEKLY_EDITION_DAY:-}" ]; then ok "brief daily at $BRIEF_TIME, weekly edition at $WEEKLY_EDITION_TIME ($TIMEZONE)"
+  else ok "brief daily at $BRIEF_TIME ($TIMEZONE)"; fi
+  if [ -n "$UPDATE_TIMES" ]; then write_job "$LABEL_PREFIX-updates" check_updates.sh "" && ok "follow-up checks at $UPDATE_TIMES ($TIMEZONE)"
+  else launchctl bootout "gui/$(id -u)/$LABEL_PREFIX-updates" 2>/dev/null || true; rm -f "$LA/$LABEL_PREFIX-updates.plist"; ok "follow-up checks off"; fi
+fi
+
+echo "Permissions (one-time):"
+"$DIR/scripts/cal_events" 1 >/dev/null 2>&1 && ok "calendar readable (click Allow if macOS asked)" || echo "  ! allow Calendar access when asked, or in System Settings > Privacy & Security > Calendars"
+"$DIR/scripts/reminders" 1 >/dev/null 2>&1 || true
+echo "Done. Test it now with: bash scripts/run_brief.sh --force"
+echo "Notifications: the first one asks to allow 'Brief Notifier'. If you skip that, it shows its own banner instead."
+`````
+
+<!-- mb:file path="scripts/uninstall.sh" kind="script" sha256="d13555d02269ac302b2282e85ea6f1b83c76e31b714d4f75afb9027e16061517" -->
+`````bash
+#!/bin/bash
+# Stops the scheduled brief and follow-up checks. Leaves your briefs, config and the notifier app in place.
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "$DIR/config/settings.sh"
+for l in "$LABEL_PREFIX" "$LABEL_PREFIX-updates"; do
+  launchctl bootout "gui/$(id -u)/$l" 2>/dev/null && echo "stopped $l"
+  rm -f "$HOME/Library/LaunchAgents/$l.plist"
+done
+echo "To remove the notifier too: rm -rf \"$HOME/Applications/Brief Notifier.app\""
+`````

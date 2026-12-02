@@ -1,0 +1,7 @@
+.DS_Store
+__pycache__/
+conductor/state/
+conductor/config.json
+conductor/examples/
+sync.sh
+publish-public.sh
