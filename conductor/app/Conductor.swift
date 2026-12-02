@@ -476,7 +476,7 @@ struct ConductorRow: View {
                                     VStack(spacing: 4) {
                                         ClawdView(color: w.live ? forestGreen : idleGray, px: 2.2,
                                                   frame: (w.status == "working" && store.tick) ? 1 : 0)
-                                        Text(w.id).font(.caption.weight(.semibold))
+                                        Text("\(w.id) · \(modelTag(w.model))").font(.caption.weight(.semibold))
                                         Text(w.role).font(.caption2).foregroundColor(.secondary).lineLimit(1)
                                     }
                                     .frame(width: 84)
@@ -495,8 +495,7 @@ struct ConductorRow: View {
                         ForEach(workers) { w in
                             HStack(spacing: 8) {
                                 Circle().fill(w.live ? forestGreen : idleGray).frame(width: 8, height: 8)
-                                Text("\(w.id) · \(w.role)").font(.caption.weight(.semibold)).frame(width: 170, alignment: .leading).lineLimit(1)
-                                Text(w.model).font(.caption).foregroundColor(.secondary).frame(width: 74, alignment: .leading)
+                                Text("\(w.id) · \(w.role) · \(modelTag(w.model))").font(.caption.weight(.semibold)).frame(width: 220, alignment: .leading).lineLimit(1)
                                 StatusPill(status: w.status)
                                 let line = !w.summary.isEmpty ? "✓ " + w.summary : (!w.activity.isEmpty ? w.activity : (w.progress.isEmpty ? w.task : w.progress))
                                 Text(line).font(.caption).foregroundColor(.secondary).lineLimit(1)
@@ -574,6 +573,13 @@ struct WorkerCard: View {
             }
         }
     }
+}
+
+/// "Opus 5.5" -> "O5.5", "Sonnet 5.5" -> "S5.5", "Haiku 5.5" -> "H5.5".
+func modelTag(_ label: String) -> String {
+    let parts = label.split(separator: " ")
+    guard let fam = parts.first?.first else { return label }
+    return String(fam).uppercased() + (parts.count > 1 ? String(parts[1]) : "")
 }
 
 func money(_ v: Double) -> String { v >= 100 ? String(format: "$%.0f", v) : v >= 1 ? String(format: "$%.2f", v) : String(format: "$%.3f", v) }
