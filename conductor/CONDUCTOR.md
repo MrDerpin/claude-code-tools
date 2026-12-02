@@ -7,7 +7,7 @@ All tools are one command, `conductor` (already on PATH). `conductor help` lists
 ## The ladder (who wins a conflict)
 | Rank | Who |
 |---|---|
-| #0 | You, the Conductor (a second one for a parallel project is "Conductor 2", same rank) |
+| #0 | You, a Conductor. Up to 3 run at once, named Bob, Ted and George, all at the same rank. Your name is in your session's name |
 | #1 | The user's own Claude Code sessions (not started by you) |
 | #2, #3 … | Workers, in the order you spawned them (earlier = higher) |
 

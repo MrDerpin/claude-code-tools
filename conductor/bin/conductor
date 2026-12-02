@@ -32,6 +32,7 @@ DEFAULTS = {
     "caps": {"conserve": 1, "normal": 3, "burn": 6},
     "max_workers": 6,       # hard ceiling across all Conductors; --force can't pass it
     "max_conductors": 3,
+    "conductor_names": ["Bob", "Ted", "George"],   # each new Conductor takes the first free name
     "lock_ttl_minutes": 30,
     "usage_ledger_path": "~/Claude Usage/state/cost_cache.json",
 }
@@ -483,7 +484,7 @@ def cmd_start(a):
     if cs and not force:
         print(f"A Conductor is already running (pid {cs[0].get('pid')}). Focusing it. Use --force to open another.")
         focus_window((read_json(os.path.join(d(), "conductor.json"), {}) or {}).get("window_id")); return
-    name = "Conductor" if not cs else f"Conductor {len(cs) + 1}"
+    name = next_conductor_name() or f"Conductor {len(cs) + 1}"
     cwd = os.path.abspath(os.path.expanduser(a[0])) if a else os.path.expanduser("~")
     model = cfg()["conductor_model"]
     script = launch_script("conductor", cwd, {"CONDUCTOR_ROLE": "conductor", "CONDUCTOR_RANK": 0, "CONDUCTOR_HOME": HOME,
@@ -493,6 +494,17 @@ def cmd_start(a):
     write_json(os.path.join(d(), "conductor.json"), {"say": "Starting up", "updated": time.time(), "window_id": win, "cwd": cwd})
     log_event("conductor", f"Conductor started in {short_path(cwd)} on {model_label(model)}", "Conductor", CONDUCTOR_COLOR)
     print(f"Opened the Conductor ({model_label(model)}) in {short_path(cwd)}.")
+
+def next_conductor_name(exclude=None):
+    taken = {c.get("name") for c in live_conductors() if c["id"] != exclude}
+    return next((n for n in cfg()["conductor_names"] if n not in taken), None)
+
+def cmd_next_name(a):
+    """next-name: the name the next Conductor gets (Bob, Ted, George); exits 1 when all are taken."""
+    refresh()
+    n = next_conductor_name() if len(live_conductors()) < cfg()["max_conductors"] else None
+    if not n: sys.exit(1)
+    print(n)
 
 def cmd_count(a):
     """count: how many Conductors are open (used by the claude shell wrapper)."""
@@ -510,8 +522,7 @@ def cmd_claim(a):
     others = [c for c in live_conductors() if c["id"] != s["id"]]
     if s.get("role") == "conductor": print(f"This session is already {s.get('name')}."); return
     if len(others) >= cfg()["max_conductors"]: die(f"{len(others)} Conductors are already open (the max). Close one first.")
-    taken = {c.get("name") for c in others}
-    name = next(n for n in ["Conductor"] + [f"Conductor {i}" for i in range(2, 10)] if n not in taken)
+    name = next_conductor_name(exclude=s["id"]) or "Conductor"
     s["role"], s["rank"], s["name"] = "conductor", 0, name
     write_json(os.path.join(d("sessions"), s["id"] + ".json"), s)
     log_event("conductor", f"A session joined as {name}", name, CONDUCTOR_COLOR)
@@ -1300,7 +1311,7 @@ def cmd_help(a):
             import inspect
             print("  " + inspect.cleandoc(fn.__doc__).replace("\n", "\n      "))
 
-COMMANDS = {"start": cmd_start, "claim": cmd_claim, "live": cmd_live, "count": cmd_count, "spawn": cmd_spawn, "list": cmd_list,
+COMMANDS = {"start": cmd_start, "claim": cmd_claim, "live": cmd_live, "count": cmd_count, "next-name": cmd_next_name, "spawn": cmd_spawn, "list": cmd_list,
             "kill": cmd_kill, "focus": cmd_focus, "tell": cmd_tell, "requests": cmd_requests, "yield": cmd_yield, "decline": cmd_decline, "_negotiate": cmd__negotiate, "_route": cmd__route, "examples": cmd_examples, "learn": cmd_learn, "teach": cmd_teach, "usage": cmd_usage, "drop": cmd_drop, "done": cmd_done, "progress": cmd_progress, "say": cmd_say,
             "budget": cmd_budget, "playbooks": cmd_playbooks, "locks": cmd_locks, "unlock": cmd_unlock,
             "clear": cmd_clear, "log": cmd_log, "json": cmd_json, "help": cmd_help}
