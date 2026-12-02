@@ -557,8 +557,8 @@ struct FileDropView: View {
     @State private var files: [URL] = []
     /// The File Drop tab shares its list with Dock drops; the Style tab keeps its own.
     private var list: [URL] {
-        get { mode == "task" ? store.pendingDrop : files }
-        nonmutating set { if mode == "task" { store.pendingDrop = newValue } else { files = newValue } }
+        get { files }
+        nonmutating set { files = newValue }
     }
     var body: some View {
         let topics = store.snap.examples.filter { $0.custom }
@@ -637,6 +637,56 @@ struct FileDropView: View {
             }
             .frame(width: 360)
         }
+    }
+}
+
+/// Dashboard drop strip: drop files, then say what you want done in the sheet. The Judge routes it.
+struct DropZone: View {
+    @EnvironmentObject var store: Store
+    @State private var hovering = false
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "tray.and.arrow.down").font(.title3).foregroundColor(conductorOrange)
+            Text("Drop files for the Conductor").font(.callout.weight(.semibold))
+            Spacer()
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12).fill(hovering ? conductorOrange.opacity(0.08) : Color.clear))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            .foregroundColor(hovering ? conductorOrange : .secondary.opacity(0.5)))
+        .onDrop(of: [UTType.fileURL], isTargeted: $hovering) { providers in
+            let group = DispatchGroup(); var urls: [URL] = []
+            for p in providers {
+                group.enter()
+                _ = p.loadObject(ofClass: URL.self) { url, _ in if let u = url { DispatchQueue.main.async { urls.append(u) } }; group.leave() }
+            }
+            group.notify(queue: .main) { if !urls.isEmpty { store.pendingDrop = urls } }
+            return true
+        }
+    }
+}
+
+struct DropSheet: View {
+    @EnvironmentObject var store: Store
+    @State private var note = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("What do you want done?").font(.headline)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(store.pendingDrop, id: \.self) { u in Label(u.lastPathComponent, systemImage: "doc").font(.callout).lineLimit(1) }
+            }
+            TextField("e.g. proofread and fix the formatting (optional)", text: $note, axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(2...5)
+            Text("The Judge decides whether an active Conductor takes this or a new one starts in the background.")
+                .font(.caption).foregroundColor(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel") { store.pendingDrop = [] }.keyboardShortcut(.cancelAction)
+                Button("Send") { store.drop(store.pendingDrop, note: note); store.pendingDrop = [] }
+                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(conductorOrange)
+            }
+        }
+        .padding(20).frame(width: 460)
     }
 }
 
@@ -950,10 +1000,11 @@ struct DashboardView: View {
         let s = store.snap
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("", selection: $store.tab) { Text("Dashboard").tag(0); Text("File Drop").tag(3); Text("Usage").tag(1); Text("Style").tag(2) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 440).frame(maxWidth: .infinity)
-                if store.tab == 1 { UsageView() } else if store.tab == 2 { StyleView() } else if store.tab == 3 { FileDropView(mode: "task") } else {
+                Picker("", selection: $store.tab) { Text("Dashboard").tag(0); Text("Usage").tag(1); Text("Style").tag(2) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 330).frame(maxWidth: .infinity)
+                if store.tab == 1 { UsageView() } else if store.tab == 2 { StyleView() } else {
                 CapacityRow()
+                DropZone()
 
                 let ids = Set(s.conductors.map(\.id))
                 if s.conductors.isEmpty {
@@ -1025,6 +1076,9 @@ struct DashboardView: View {
             }
             .padding(18)
         }
+        .sheet(isPresented: Binding(get: { !store.pendingDrop.isEmpty }, set: { if !$0 { store.pendingDrop = [] } })) {
+            DropSheet().environmentObject(store)
+        }
 
         .frame(minWidth: 780, minHeight: 560)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -1048,7 +1102,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         store.start()
         if CommandLine.arguments.contains("--usage") { store.tab = 1 }
         if CommandLine.arguments.contains("--style") { store.tab = 2; openDashboard() }
-        if CommandLine.arguments.contains("--filedrop") { store.tab = 3; openDashboard() }
         if CommandLine.arguments.contains("--show") || CommandLine.arguments.contains("--usage") { openDashboard() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.welcomeIfNeeded() }
     }
@@ -1154,8 +1207,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func application(_ sender: NSApplication, open urls: [URL]) {
         openDashboard()
-        store.tab = 3   // File Drop tab, files already loaded
-        store.pendingDrop += urls.filter { !store.pendingDrop.contains($0) }
+        store.tab = 0
+        store.pendingDrop = urls
     }
 
     // Keep the bright robot in the Dock: macOS can fall back to a dimmed copy of the bundle icon when the app isn't frontmost.
