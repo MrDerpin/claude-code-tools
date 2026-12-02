@@ -969,18 +969,103 @@ def cmd_usage(a):
     print(f"Workers today: ${u['workers_cost']:.2f} (saved ${u['workers_saved']:.2f} vs running them on Opus)")
 
 def cmd_drop(a):
-    """drop [--note "what you want"] <file> [file...]: hand files to the Conductor. It looks, then does the job itself or
-        passes it to the cheapest Worker that can do it well."""
+    """drop [--note "what you want done"] <file> [file...]: hand files to the Conductors. The Judge decides whether an
+        active Conductor takes the task or a new background Conductor starts (no Judge needed when none is open)."""
     note, files, i = "", [], 0
     while i < len(a):
         if a[i] == "--note": note = a[i + 1] if i + 1 < len(a) else ""; i += 2
         else: files.append(os.path.abspath(os.path.expanduser(a[i]))); i += 1
     files = [f for f in files if os.path.exists(f)]
     if not files: die("Drop at least one file that exists.")
-    task = ("These files were dropped on the Conductor dashboard:\n" + "\n".join(f"- {f}" for f in files) +
-            (f"\n\nNote with the drop: {note}" if note.strip() else "\n\nNo note. Infer the most useful job from the file types and contents."))
-    cwd = os.path.dirname(files[0])
-    cmd_spawn(["triage", task, "--files", ",".join(files), "--dir", cwd, "--force"])
+    n = len(os.listdir(d("inbox"))) + 1
+    tid = f"t{n}"
+    while os.path.exists(os.path.join(d("inbox"), tid + ".json")): n += 1; tid = f"t{n}"
+    task = {"id": tid, "files": files, "note": note.strip(), "created": time.time(), "status": "routing",
+            "to": None, "to_name": None, "reason": "", "delivered": False}
+    write_json(os.path.join(d("inbox"), tid + ".json"), task)
+    log_event("drop", f"Dropped {len(files)} file(s)" + (f": {note.strip()[:100]}" if note.strip() else ""), "Inbox", CONDUCTOR_COLOR)
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "_route", tid], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print(f"Got it ({tid}). " + ("The Judge is deciding which Conductor takes it." if live_conductors()
+                                 else "No Conductor is open, so a background Conductor is starting on it."))
+
+def start_background_conductor(t, why):
+    """The 'new Conductor' route: a headless Opus Conductor (the triage playbook) that does it or delegates."""
+    body = ("These files were dropped on the Conductor dashboard:\n" + "\n".join(f"- {f}" for f in t["files"]) +
+            (f"\n\nWhat the user wants done: {t['note']}" if t["note"] else "\n\nNo note. Infer the most useful job from the file types and contents."))
+    t.update({"status": "assigned", "to": "background", "to_name": "a new background Conductor", "reason": why})
+    write_json(os.path.join(d("inbox"), t["id"] + ".json"), t)
+    cmd_spawn(["triage", body, "--files", ",".join(t["files"]), "--dir", os.path.dirname(t["files"][0]), "--force"])
+
+def type_into_terminal(pid, text):
+    """Type one line into the Terminal tab running this process (wakes an idle interactive Conductor)."""
+    try:
+        tty = subprocess.run(["ps", "-o", "tty=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if not tty or tty == "??": return False
+        out, _ = osa(["on run argv", 'tell application "Terminal"', "repeat with w in windows", "repeat with t in tabs of w",
+                      'if tty of t is (item 1 of argv) then', "do script (item 2 of argv) in t", 'return "ok"', "end if",
+                      "end repeat", "end repeat", "end tell", 'return "no"', "end run"], "/dev/" + tty, text)
+        return out == "ok"
+    except Exception: return False
+
+def cmd__route(a):
+    """(internal) asks the Judge where a dropped task goes, then delivers it."""
+    tid = a[0]
+    t = read_json(os.path.join(d("inbox"), tid + ".json"))
+    if not t: return
+    refresh()
+    cs = live_conductors()
+    if not cs:
+        start_background_conductor(t, "No Conductor was open."); return
+    ws = workers()
+    try: shares = usage_shares(cs, ws)
+    except Exception: shares = {}
+    def describe(c):
+        say = (read_json(os.path.join(d("say"), c["id"] + ".json"), {}) or {}).get("say")
+        mine = [w for w in ws if w.get("parent") == c["id"] and w.get("status") in ("starting", "working", "idle")]
+        return (f"- {c.get('name')}: {c.get('status')} (idle = waiting for the user), folder {short_path(c.get('cwd'))}, "
+                f"focus: {say or c.get('activity') or 'unknown'}; {len(mine)} Worker(s) running; "
+                f"{shares.get(c['id'], 0)}% of this session used")
+    files = "\n".join(f"- {os.path.basename(f)} ({os.path.splitext(f)[1] or 'no extension'}, "
+                      f"{max(1, os.path.getsize(f) // 1024) if os.path.isfile(f) else 0} KB) in {short_path(os.path.dirname(f))}"
+                      for f in t["files"])
+    b = budget()
+    prompt = f"""You are the Judge in the Conductor system. The user runs up to 3 lead Claude sessions ("Conductors") on separate projects. He just dropped files on the dashboard with a request. Decide who handles it. Your ruling is final. Don't use any tools. Just decide.
+
+Request: "{t['note'] or '(no note: infer from the files)'}"
+Files:
+{files}
+
+Active Conductors:
+{chr(10).join(describe(c) for c in cs)}
+
+Usage: {b['mode']} mode ({b['why']}).
+
+Give it to an active Conductor when the request fits what it's already doing (same project or folder, related work) and it isn't swamped. That reuses its context, which is cheapest. Start a new background Conductor when the request is unrelated to every active one, or they're all busy with something that shouldn't be interrupted. A new background Conductor has no window, so it doesn't clutter the screen.
+
+Reply with only one JSON object:
+{{"route": "assign", "conductor": "<exact Conductor name>", "reason": "<one sentence>"}}
+or
+{{"route": "new", "reason": "<one sentence>"}}"""
+    exe = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+    try:
+        out = subprocess.run([exe, "-p", prompt, "--model", cfg()["conductor_model"], "--output-format", "json", "--permission-mode", "auto"],
+                             capture_output=True, text=True, timeout=180, cwd=HOME, stdin=subprocess.DEVNULL,
+                             env={**os.environ, "CONDUCTOR_ROLE": "judge", "CONDUCTOR_HOME": HOME}).stdout
+        text = (json.loads(out) or {}).get("result", "") if out.strip().startswith("{") else out
+        m = re.search(r"\{.*\}", text, re.S)
+        v = json.loads(m.group(0)) if m else {"route": "new", "reason": "The Judge gave no clear ruling."}
+    except Exception as e:
+        v = {"route": "new", "reason": f"The Judge couldn't run ({type(e).__name__})."}
+    target = next((c for c in cs if c.get("name") == v.get("conductor")), None) if v.get("route") == "assign" else None
+    if not target:
+        log_event("judge", f"Judge: {tid} goes to a new background Conductor. {v.get('reason', '')}", "Judge", "#6B6B6B")
+        start_background_conductor(t, v.get("reason", "")); return
+    t.update({"status": "assigned", "to": target["id"], "to_name": target.get("name"), "reason": v.get("reason", "")})
+    write_json(os.path.join(d("inbox"), tid + ".json"), t)
+    log_event("judge", f"Judge: {tid} goes to {target.get('name')}. {v.get('reason', '')}", "Judge", "#6B6B6B")
+    if target.get("status") != "working":   # idle at its prompt: type a line so it picks the task up now
+        type_into_terminal(target.get("pid"), f"New task {tid} from the dashboard. The details are attached; please handle it.")
 
 def cmd_progress(a):
     """progress [id] "<note>": a worker posts a short progress note."""
@@ -1130,7 +1215,7 @@ def cmd_help(a):
             print("  " + inspect.cleandoc(fn.__doc__).replace("\n", "\n      "))
 
 COMMANDS = {"start": cmd_start, "claim": cmd_claim, "live": cmd_live, "count": cmd_count, "spawn": cmd_spawn, "list": cmd_list,
-            "kill": cmd_kill, "focus": cmd_focus, "tell": cmd_tell, "requests": cmd_requests, "yield": cmd_yield, "decline": cmd_decline, "_negotiate": cmd__negotiate, "examples": cmd_examples, "learn": cmd_learn, "teach": cmd_teach, "usage": cmd_usage, "drop": cmd_drop, "done": cmd_done, "progress": cmd_progress, "say": cmd_say,
+            "kill": cmd_kill, "focus": cmd_focus, "tell": cmd_tell, "requests": cmd_requests, "yield": cmd_yield, "decline": cmd_decline, "_negotiate": cmd__negotiate, "_route": cmd__route, "examples": cmd_examples, "learn": cmd_learn, "teach": cmd_teach, "usage": cmd_usage, "drop": cmd_drop, "done": cmd_done, "progress": cmd_progress, "say": cmd_say,
             "budget": cmd_budget, "playbooks": cmd_playbooks, "locks": cmd_locks, "unlock": cmd_unlock,
             "clear": cmd_clear, "log": cmd_log, "json": cmd_json, "help": cmd_help}
 

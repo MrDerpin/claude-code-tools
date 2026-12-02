@@ -144,6 +144,16 @@ def pending_notices(s):
                         + (f" Your Worker {r.get('worker')} is starting." if r.get("worker") else ""))
             r["outcome_seen"] = True; changed = True
         if changed: write_json(p, r)
+    idir = os.path.join(STATE, "inbox")
+    for fn in (sorted(os.listdir(idir)) if os.path.isdir(idir) else []):
+        p = os.path.join(idir, fn); t = read_json(p)
+        if not t or t.get("to") != s["id"] or t.get("delivered"): continue
+        msgs.append(f"[Dashboard task {t['id']}] the user dropped files for you (the Judge picked you: {t.get('reason', '')}).\n"
+                    + "\n".join(f"- {f}" for f in t["files"]) +
+                    f"\nWhat he wants: {t.get('note') or 'no note, so infer the most useful job from the files'}.\n"
+                    "Handle it like any request from them: do it yourself or hand it to a Worker, whichever is cheaper. "
+                    "If you're mid-task, finish your current step first.")
+        t["delivered"] = True; write_json(p, t); urgent = True
     return "\n".join(msgs), urgent
 
 def main():
