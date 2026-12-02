@@ -11,9 +11,9 @@
   "max_workers": 6,
   "max_conductors": 3,
   "conductor_names": [
-    "Jeff",
     "Ted",
-    "George"
+    "George",
+    "Jeff"
   ],
   "judge_name": "Judge Bob"
 }

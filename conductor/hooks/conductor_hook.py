@@ -79,10 +79,10 @@ def describe(tool, ti):
     return f"Using {tool}"
 
 def conductor_name_for(sid):
-    """Jeff, Ted, George: the first name no live Conductor is using (an explicit non-generic CONDUCTOR_NAME wins)."""
+    """Ted, George, Jeff: the first name no live Conductor is using (an explicit non-generic CONDUCTOR_NAME wins)."""
     env = os.environ.get("CONDUCTOR_NAME") or ""
-    try: names = (read_json(os.path.join(HOME, "config.json"), {}) or {}).get("conductor_names") or ["Jeff", "Ted", "George"]
-    except Exception: names = ["Jeff", "Ted", "George"]
+    try: names = (read_json(os.path.join(HOME, "config.json"), {}) or {}).get("conductor_names") or ["Ted", "George", "Jeff"]
+    except Exception: names = ["Ted", "George", "Jeff"]
     if env and env in names: return env
     taken = set()
     sdir = os.path.join(STATE, "sessions")
@@ -158,6 +158,13 @@ def pending_notices(s):
                         + (f" Your Worker {r.get('worker')} is starting." if r.get("worker") else ""))
             r["outcome_seen"] = True; changed = True
         if changed: write_json(p, r)
+    wdir = os.path.join(STATE, "workers")
+    for fn in (sorted(os.listdir(wdir)) if os.path.isdir(wdir) else []):
+        p = os.path.join(wdir, fn); w = read_json(p)
+        if not w or w.get("parent") != s["id"] or w.get("status") != "needs_you" or w.get("ask_notified"): continue
+        msgs.append(f"[Worker question] {w['id']} ({w.get('role')}) asks: \"{w.get('question', '')}\". Answer with "
+                    f"`conductor tell {w['id']} \"<answer>\"`, which resumes it with its context. If only the user can answer, ask them.")
+        w["ask_notified"] = True; write_json(p, w); urgent = True
     idir = os.path.join(STATE, "inbox")
     for fn in (sorted(os.listdir(idir)) if os.path.isdir(idir) else []):
         p = os.path.join(idir, fn); t = read_json(p)

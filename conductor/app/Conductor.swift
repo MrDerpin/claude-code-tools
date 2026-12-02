@@ -314,7 +314,7 @@ struct StatusPill: View {
     let status: String
     var onTap: (() -> Void)? = nil   // set for sessions in a Terminal: "Needs you" becomes a button that opens it
     var body: some View {
-        if status == "waiting", let tap = onTap {
+        if status == "waiting" || status == "needs_you", let tap = onTap {
             Button(action: tap) { pill }.buttonStyle(.plain)
                 .help("Open its Terminal")
                 .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
@@ -326,7 +326,7 @@ struct StatusPill: View {
             case "working": return ("Working", .green)
             case "ruling": return ("Ruling", judgeGold)
             case "idle": return ("Idle", .secondary)
-            case "waiting": return ("Needs you", .orange)
+            case "waiting", "needs_you": return ("Needs you", .orange)
             case "starting": return ("Starting", .blue)
             case "done": return ("Done", .teal)
             case "stopped": return ("Stopped", .secondary)
@@ -499,7 +499,7 @@ struct ConductorRow: View {
                             HStack(spacing: 8) {
                                 Circle().fill(w.live ? forestGreen : idleGray).frame(width: 8, height: 8)
                                 Text("\(w.id) · \(w.role) · \(modelTag(w.model))").font(.caption.weight(.semibold)).frame(width: 220, alignment: .leading).lineLimit(1)
-                                StatusPill(status: w.status)
+                                StatusPill(status: w.status) { store.act(["focus", w.id]) }
                                 let line = !w.summary.isEmpty ? "✓ " + w.summary : (!w.activity.isEmpty ? w.activity : (w.progress.isEmpty ? w.task : w.progress))
                                 Text(line).font(.caption).foregroundColor(.secondary).lineLimit(1)
                                 Spacer(minLength: 6)

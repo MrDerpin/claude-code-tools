@@ -32,7 +32,7 @@ DEFAULTS = {
     "caps": {"conserve": 1, "normal": 3, "burn": 6},
     "max_workers": 6,       # hard ceiling across all Conductors; --force can't pass it
     "max_conductors": 3,
-    "conductor_names": ["Jeff", "Ted", "George"],   # each new Conductor takes the first free name
+    "conductor_names": ["Ted", "George", "Jeff"],   # each new Conductor takes the first free name
     "judge_name": "Judge Bob",                      # the Judge's display name
     "lock_ttl_minutes": 30,
     "usage_ledger_path": "~/Claude Usage/state/cost_cache.json",
@@ -1162,6 +1162,42 @@ or
     if target.get("status") != "working":   # idle at its prompt: type a line so it picks the task up now
         type_into_terminal(target.get("pid"), f"New task {tid} from the dashboard. The details are attached; please handle it.")
 
+def cmd_ask(a):
+    """ask "<question>": a Worker that can't go on without an answer. For Judge Bob's (and dropped) work, a Terminal
+        opens so the user can answer in that Worker's own session. For a Conductor's Worker, that Conductor is asked."""
+    w, rest = _worker_from_args(a)
+    q = " ".join(rest).strip()
+    if not q: die('Usage: conductor ask "<one clear question>"')
+    w.update({"status": "needs_you", "question": q[:500], "asked_at": time.time(), "ask_notified": False})
+    save_worker(w)
+    owner = w.get("parent")
+    log_event("ask", f"{w['id']} needs input: {q[:140]}", w["id"], w.get("color", ""))
+    if owner and owner != "judge" and alive_conductor(owner):
+        print(f"Your question goes to {conductor_name(owner)}, who will reply with `conductor tell`. "
+              "End your turn now with a one-line note. You'll be resumed with the answer.")
+        return
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "_open_chat", w["id"]], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    print("A Terminal window will open for the user in this same session. End your turn now with a one-line note. "
+          "When he's there, restate in 1-2 lines what you were doing, ask the question, then finish the task with his answer.")
+
+def cmd__open_chat(a):
+    """(internal) once the asking Worker's background run ends, reopen its session in a Terminal for the user."""
+    w = get_worker(a[0])
+    end = time.time() + 600
+    while w.get("pid") and alive(w["pid"]) and time.time() < end:
+        time.sleep(1)
+    w = get_worker(a[0])
+    if w.get("status") != "needs_you" or not w.get("session_id"): return
+    env = {"CONDUCTOR_ROLE": "worker", "CONDUCTOR_WORKER": w["id"], "CONDUCTOR_RANK": w["rank"], "CONDUCTOR_HOME": HOME}
+    title = f"{w['id']} · {w.get('role')} needs you"
+    script = launch_script(w["id"] + "-chat", w["dir"], env,
+                           ["--resume", w["session_id"], "--model", w["model"], "-n", title,
+                            "the user is here now. In 1-2 lines, say what you were doing, then ask your question."], title)
+    w.update({"window_id": open_terminal(script, activate=True), "headless": False, "pid": None})
+    save_worker(w)
+    log_event("ask", f"Opened a Terminal so you can answer {w['id']}.", w["id"], w.get("color", ""))
+
 def cmd_progress(a):
     """progress [id] "<note>": a worker posts a short progress note."""
     w, rest = _worker_from_args(a)
@@ -1314,7 +1350,7 @@ def cmd_help(a):
             print("  " + inspect.cleandoc(fn.__doc__).replace("\n", "\n      "))
 
 COMMANDS = {"start": cmd_start, "claim": cmd_claim, "live": cmd_live, "count": cmd_count, "next-name": cmd_next_name, "spawn": cmd_spawn, "list": cmd_list,
-            "kill": cmd_kill, "focus": cmd_focus, "tell": cmd_tell, "requests": cmd_requests, "yield": cmd_yield, "decline": cmd_decline, "_negotiate": cmd__negotiate, "_route": cmd__route, "examples": cmd_examples, "learn": cmd_learn, "teach": cmd_teach, "usage": cmd_usage, "drop": cmd_drop, "done": cmd_done, "progress": cmd_progress, "say": cmd_say,
+            "kill": cmd_kill, "focus": cmd_focus, "tell": cmd_tell, "requests": cmd_requests, "yield": cmd_yield, "decline": cmd_decline, "_negotiate": cmd__negotiate, "_route": cmd__route, "ask": cmd_ask, "_open_chat": cmd__open_chat, "examples": cmd_examples, "learn": cmd_learn, "teach": cmd_teach, "usage": cmd_usage, "drop": cmd_drop, "done": cmd_done, "progress": cmd_progress, "say": cmd_say,
             "budget": cmd_budget, "playbooks": cmd_playbooks, "locks": cmd_locks, "unlock": cmd_unlock,
             "clear": cmd_clear, "log": cmd_log, "json": cmd_json, "help": cmd_help}
 
