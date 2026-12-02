@@ -970,7 +970,7 @@ def cmd_usage(a):
 
 def cmd_drop(a):
     """drop [--note "what you want done"] <file> [file...]: hand files to the Conductors. The Judge decides whether an
-        active Conductor takes the task or a new background Conductor starts (no Judge needed when none is open)."""
+        active Conductor takes the task or it runs the task with its own hidden Worker."""
     note, files, i = "", [], 0
     while i < len(a):
         if a[i] == "--note": note = a[i + 1] if i + 1 < len(a) else ""; i += 2
@@ -986,16 +986,23 @@ def cmd_drop(a):
     log_event("drop", f"Dropped {len(files)} file(s)" + (f": {note.strip()[:100]}" if note.strip() else ""), "Inbox", CONDUCTOR_COLOR)
     subprocess.Popen([sys.executable, os.path.realpath(__file__), "_route", tid], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    print(f"Got it ({tid}). " + ("The Judge is deciding which Conductor takes it." if live_conductors()
-                                 else "No Conductor is open, so a background Conductor is starting on it."))
+    print(f"Got it ({tid}). The Judge is deciding who handles it.")
 
-def start_background_conductor(t, why):
-    """The 'new Conductor' route: a headless Opus Conductor (the triage playbook) that does it or delegates."""
-    body = ("These files were dropped on the Conductor dashboard:\n" + "\n".join(f"- {f}" for f in t["files"]) +
-            (f"\n\nWhat the user wants done: {t['note']}" if t["note"] else "\n\nNo note. Infer the most useful job from the file types and contents."))
-    t.update({"status": "assigned", "to": "background", "to_name": "a new background Conductor", "reason": why})
+def judge_worker(t, why, playbook=None, model=None, brief=None):
+    """The Judge runs the task with its own hidden Worker (parent "judge"). Without a clear playbook, it uses the
+    triage playbook, which looks first and then does the job or delegates."""
+    pbs = {p["id"] for p in playbooks()}
+    files = "\n".join(f"- {f}" for f in t["files"])
+    if playbook in pbs and playbook != "triage":
+        task = (brief or t["note"] or "Do the most useful job for these files.") + f"\n\nFiles:\n{files}"
+    else:
+        playbook, model = "triage", None
+        task = ("These files were dropped on the Conductor dashboard:\n" + files +
+                (f"\n\nWhat the user wants done: {t['note']}" if t["note"] else "\n\nNo note. Infer the most useful job from the file types and contents."))
+    t.update({"status": "assigned", "to": "judge", "to_name": "the Judge's own Worker", "reason": why})
     write_json(os.path.join(d("inbox"), t["id"] + ".json"), t)
-    cmd_spawn(["triage", body, "--files", ",".join(t["files"]), "--dir", os.path.dirname(t["files"][0]), "--force"])
+    do_spawn({"playbook": playbook, "task": task, "model": model, "files": ",".join(t["files"]),
+              "dir": os.path.dirname(t["files"][0]), "headless": True, "parent": "judge"})
 
 def type_into_terminal(pid, text):
     """Type one line into the Terminal tab running this process (wakes an idle interactive Conductor)."""
@@ -1016,7 +1023,7 @@ def cmd__route(a):
     refresh()
     cs = live_conductors()
     if not cs:
-        start_background_conductor(t, "No Conductor was open."); return
+        judge_worker(t, "No Conductor was open."); return
     ws = workers()
     try: shares = usage_shares(cs, ws)
     except Exception: shares = {}
@@ -1030,6 +1037,8 @@ def cmd__route(a):
                       f"{max(1, os.path.getsize(f) // 1024) if os.path.isfile(f) else 0} KB) in {short_path(os.path.dirname(f))}"
                       for f in t["files"])
     b = budget()
+    pb_lines = "\n".join(f"- {p['id']} | {p.get('role')} | {p.get('model')} | {p.get('use_when', '')}" for p in playbooks()
+                         if p["id"] != "learn-style") + "\n- triage | Conductor-style Inbox (Opus) | opus | Several steps or judgment needed"
     prompt = f"""You are the Judge in the Conductor system. The user runs up to 3 lead Claude sessions ("Conductors") on separate projects. He just dropped files on the dashboard with a request. Decide who handles it. Your ruling is final. Don't use any tools. Just decide.
 
 Request: "{t['note'] or '(no note: infer from the files)'}"
@@ -1041,12 +1050,15 @@ Active Conductors:
 
 Usage: {b['mode']} mode ({b['why']}).
 
-Give it to an active Conductor when the request fits what it's already doing (same project or folder, related work) and it isn't swamped. That reuses its context, which is cheapest. Start a new background Conductor when the request is unrelated to every active one, or they're all busy with something that shouldn't be interrupted. A new background Conductor has no window, so it doesn't clutter the screen.
+Worker playbooks you can run yourself (id | role | default model | use when):
+{pb_lines}
+
+Give it to an active Conductor when the request fits what it's already doing (same project or folder, related work) and it isn't swamped. That reuses its context. Otherwise run it with your own Worker: pick the playbook that fits and the cheapest model that can do it well, and write a tight brief (what to do, what done looks like, edit in place unless told otherwise). Use "triage" if it needs judgment across several steps.
 
 Reply with only one JSON object:
 {{"route": "assign", "conductor": "<exact Conductor name>", "reason": "<one sentence>"}}
 or
-{{"route": "new", "reason": "<one sentence>"}}"""
+{{"route": "worker", "playbook": "<playbook id>", "model": "haiku|sonnet|opus", "brief": "<task brief>", "reason": "<one sentence>"}}"""
     exe = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
     try:
         out = subprocess.run([exe, "-p", prompt, "--model", cfg()["conductor_model"], "--output-format", "json", "--permission-mode", "auto"],
@@ -1059,8 +1071,8 @@ or
         v = {"route": "new", "reason": f"The Judge couldn't run ({type(e).__name__})."}
     target = next((c for c in cs if c.get("name") == v.get("conductor")), None) if v.get("route") == "assign" else None
     if not target:
-        log_event("judge", f"Judge: {tid} goes to a new background Conductor. {v.get('reason', '')}", "Judge", "#6B6B6B")
-        start_background_conductor(t, v.get("reason", "")); return
+        log_event("judge", f"Judge: running {tid} with its own Worker ({v.get('playbook') or 'triage'}). {v.get('reason', '')}", "Judge", "#6B6B6B")
+        judge_worker(t, v.get("reason", ""), v.get("playbook"), resolve_model(v.get("model")) if v.get("model") else None, v.get("brief")); return
     t.update({"status": "assigned", "to": target["id"], "to_name": target.get("name"), "reason": v.get("reason", "")})
     write_json(os.path.join(d("inbox"), tid + ".json"), t)
     log_event("judge", f"Judge: {tid} goes to {target.get('name')}. {v.get('reason', '')}", "Judge", "#6B6B6B")
@@ -1173,6 +1185,8 @@ def cmd_json(a):
     try: shares = usage_shares(live_conductors(), ws)
     except Exception: shares = {}
     worker_sids = {w.get("session_id") for w in ws}
+    judge_live = sum(1 for w in ws if w.get("parent") == "judge" and w.get("status") in ("starting", "working", "idle"))
+    ws = [w for w in ws if w.get("parent") != "judge"]   # the Judge's Workers stay hidden
     for w in ws:
         s = by_sid.get(w.get("session_id") or "")
         if s:
@@ -1193,7 +1207,7 @@ def cmd_json(a):
                         "say": ((read_json(os.path.join(d("say"), x["id"] + ".json"), {}) or {}).get("say")
                                 or (say.get("say", "") if x is c else "")),
                         "color": CONDUCTOR_COLOR} for x in live_conductors()],
-        "max_workers": cfg()["max_workers"], "max_conductors": cfg()["max_conductors"],
+        "max_workers": cfg()["max_workers"], "max_conductors": cfg()["max_conductors"], "judge_workers": judge_live,
         "conductor": ({**c, "model_label": model_label(c.get("model")), "cwd_short": short_path(c.get("cwd")),
                        "say": say.get("say", ""), "say_at": say.get("updated"), "color": CONDUCTOR_COLOR} if c else None),
         "workers": ws,
