@@ -300,7 +300,15 @@ struct Card<Content: View>: View {
 
 struct StatusPill: View {
     let status: String
+    var onTap: (() -> Void)? = nil   // set for sessions in a Terminal: "Needs you" becomes a button that opens it
     var body: some View {
+        if status == "waiting", let tap = onTap {
+            Button(action: tap) { pill }.buttonStyle(.plain)
+                .help("Open its Terminal")
+                .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+        } else { pill }
+    }
+    @ViewBuilder private var pill: some View {
         let (label, color): (String, Color) = {
             switch status {
             case "working": return ("Working", .green)
@@ -422,7 +430,7 @@ struct ConductorRow: View {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(c?.name ?? "Inbox").font(.headline)
-                                if let c = c { StatusPill(status: c.status) }
+                                if let c = c { StatusPill(status: c.status) { store.act(["focus", c.id]) } }
                             }
                             if let c = c {
                                 Text(c.say.isEmpty ? c.activity : c.say).font(.callout).lineLimit(2)
@@ -1030,7 +1038,7 @@ struct DashboardView: View {
                                 HStack(spacing: 10) {
                                     ClawdView(color: Color(hex: "#9AA0A6"), px: 1.4)
                                     Text(x.model).font(.callout.weight(.medium)).frame(width: 90, alignment: .leading)
-                                    StatusPill(status: x.status)
+                                    StatusPill(status: x.status) { store.act(["focus", x.id]) }
                                     Text(x.cwd).font(.caption).foregroundColor(.secondary).frame(width: 190, alignment: .leading).lineLimit(1)
                                     Text(x.activity).font(.caption).lineLimit(1)
                                     Spacer()

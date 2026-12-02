@@ -807,9 +807,15 @@ def cmd_kill(a):
         print(f"Closed {w['id']}.")
 
 def cmd_focus(a):
-    """focus <id>|conductor: bring that Terminal window to the front."""
+    """focus <worker id>|<session id>|conductor: bring that Terminal window or tab to the front."""
     if not a: die("Usage: conductor focus <worker id>|conductor")
+    s = read_json(os.path.join(d("sessions"), a[0] + ".json"))
+    if s:   # a session id (the dashboard's clickable "Needs you")
+        if not focus_tty(s.get("pid")): die("Couldn't find that session's Terminal tab.")
+        return
     if a[0] == "conductor":
+        c = live_conductor()
+        if c and focus_tty(c.get("pid")): return
         focus_window((read_json(os.path.join(d(), "conductor.json"), {}) or {}).get("window_id")); return
     w = get_worker(a[0])
     if w.get("headless"): die(f"{w['id']} runs in the background, so there's no window. Its report: state/results/{w['id']}.md")
@@ -1003,6 +1009,22 @@ def judge_worker(t, why, playbook=None, model=None, brief=None):
     write_json(os.path.join(d("inbox"), t["id"] + ".json"), t)
     do_spawn({"playbook": playbook, "task": task, "model": model, "files": ",".join(t["files"]),
               "dir": os.path.dirname(t["files"][0]), "headless": True, "parent": "judge"})
+
+def tty_of(pid):
+    try:
+        t = subprocess.run(["ps", "-o", "tty=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        return "/dev/" + t if t and t != "??" else None
+    except Exception: return None
+
+def focus_tty(pid):
+    """Bring the Terminal tab running this process to the front (un-minimizing its window)."""
+    tty = tty_of(pid)
+    if not tty: return False
+    out, _ = osa(["on run argv", 'tell application "Terminal"', "repeat with w in windows", "repeat with t in tabs of w",
+                  "if tty of t is (item 1 of argv) then", "set miniaturized of w to false", "set selected tab of w to t",
+                  "set index of w to 1", "activate", 'return "ok"', "end if", "end repeat", "end repeat", "end tell",
+                  'return "no"', "end run"], tty)
+    return out == "ok"
 
 def type_into_terminal(pid, text):
     """Type one line into the Terminal tab running this process (wakes an idle interactive Conductor)."""
