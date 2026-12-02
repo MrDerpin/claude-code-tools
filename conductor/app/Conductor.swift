@@ -104,6 +104,7 @@ struct Snapshot {
     var conductorCount = 0
     var conductors: [Session] = []
     var maxWorkers = 6, maxConductors = 3, judgeWorkers = 0
+    var roles: [(String, String)] = []   // (role, hex color) of each Worker playbook, for the Activity legend
     /// Slots the Conductors can use: the Judge's hidden Workers take theirs off the top row.
     var visibleSlots: Int { max(0, maxWorkers - judgeWorkers) }
     var workers: [Worker] = []
@@ -163,6 +164,7 @@ final class Store: ObservableObject {
             s.conductors = ((j["conductors"] as? [J]) ?? []).map(Session.init)
             s.maxWorkers = j.i("max_workers") ?? 6; s.maxConductors = j.i("max_conductors") ?? 3
             s.judgeWorkers = j.i("judge_workers") ?? 0
+            s.roles = ((j["playbooks"] as? [J]) ?? []).filter { $0.s("id") != "triage" }.map { ($0.s("role"), $0.s("color")) }
             s.workers = ((j["workers"] as? [J]) ?? []).map(Worker.init)
             s.solo = ((j["solo"] as? [J]) ?? []).map(Session.init)
             s.locks = ((j["locks"] as? [J]) ?? []).map(LockInfo.init)
@@ -1011,7 +1013,7 @@ struct DashboardView: View {
         let s = store.snap
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("", selection: $store.tab) { Text("Dashboard").tag(0); Text("Usage").tag(1); Text("Style").tag(2) }
+                Picker("", selection: $store.tab) { Text("Dashboard").tag(0); Text("Usage").tag(1); Text("Context").tag(2) }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 330).frame(maxWidth: .infinity)
                 if store.tab == 1 { UsageView() } else if store.tab == 2 { StyleView() } else {
                 CapacityRow()
@@ -1054,6 +1056,17 @@ struct DashboardView: View {
                         Text("Activity").font(.title3.weight(.semibold))
                         Card {
                             VStack(alignment: .leading, spacing: 6) {
+                                // legend: what each dot color means
+                                let legend: [(String, String)] = [("Conductor", "#D97757"), ("Judge", "#6B6B6B"), ("Your sessions", "#9AA0A6")] + s.roles
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 4) {
+                                    ForEach(legend, id: \.0) { item in
+                                        HStack(spacing: 5) {
+                                            Circle().fill(Color(hex: item.1)).frame(width: 7, height: 7)
+                                            Text(item.0).font(.caption2).foregroundColor(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                }
+                                Divider().opacity(0.5).padding(.vertical, 2)
                                 if s.events.isEmpty { Text("Nothing yet.").foregroundColor(.secondary) }
                                 ForEach(s.events.prefix(25)) { e in
                                     HStack(alignment: .firstTextBaseline, spacing: 8) {
