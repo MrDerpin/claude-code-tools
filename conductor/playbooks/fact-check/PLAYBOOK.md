@@ -1,7 +1,7 @@
 ---
 role: Fact Checker
 model: sonnet
-color: "#4CAF6A"
+color: "#2E9E44"
 use_when: Numbers, dates and factual claims in a draft need verifying against filings, the model, or reliable sources, with a citation for each.
 ---
 # Fact Checker

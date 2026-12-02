@@ -1,7 +1,7 @@
 ---
 role: Model Formatter
 model: sonnet
-color: "#2BA8A0"
+color: "#22C7D6"
 use_when: An Excel model or comps sheet needs banker-standard formatting (colors, number formats, layout, print setup) without changing what it calculates.
 ---
 # Model Formatter

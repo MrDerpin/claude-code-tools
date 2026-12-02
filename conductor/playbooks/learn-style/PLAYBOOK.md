@@ -1,7 +1,7 @@
 ---
 role: Style Learner
 model: sonnet
-color: "#C9A227"
+color: "#B5E61D"
 use_when: New work examples were added to an examples/ folder and need distilling into that folder's short NOTES.md (run by `conductor learn`, rarely by hand).
 ---
 # Style Learner

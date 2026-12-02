@@ -1066,7 +1066,7 @@ struct DashboardView: View {
                                         }
                                     }
                                 }
-                                Divider().opacity(0.5).padding(.vertical, 2)
+                                Rectangle().fill(Color.primary.opacity(0.2)).frame(height: 2).padding(.vertical, 4)
                                 if s.events.isEmpty { Text("Nothing yet.").foregroundColor(.secondary) }
                                 ForEach(s.events.prefix(25)) { e in
                                     HStack(alignment: .firstTextBaseline, spacing: 8) {

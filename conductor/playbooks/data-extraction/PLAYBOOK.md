@@ -1,7 +1,7 @@
 ---
 role: Data Extractor
 model: haiku
-color: "#8A97A8"
+color: "#C0362C"
 use_when: Tables or figures need pulling out of PDFs, filings, web pages or docs into clean CSV/Excel or markdown for the main task.
 ---
 # Data Extractor
