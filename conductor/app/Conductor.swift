@@ -103,7 +103,9 @@ struct Snapshot {
     var conductor: Session?
     var conductorCount = 0
     var conductors: [Session] = []
-    var maxWorkers = 6, maxConductors = 3
+    var maxWorkers = 6, maxConductors = 3, judgeWorkers = 0
+    /// Slots the Conductors can use: the Judge's hidden Workers take theirs off the top row.
+    var visibleSlots: Int { max(0, maxWorkers - judgeWorkers) }
     var workers: [Worker] = []
     var solo: [Session] = []
     var locks: [LockInfo] = []
@@ -160,6 +162,7 @@ final class Store: ObservableObject {
             s.conductorCount = j.i("conductor_count") ?? 0
             s.conductors = ((j["conductors"] as? [J]) ?? []).map(Session.init)
             s.maxWorkers = j.i("max_workers") ?? 6; s.maxConductors = j.i("max_conductors") ?? 3
+            s.judgeWorkers = j.i("judge_workers") ?? 0
             s.workers = ((j["workers"] as? [J]) ?? []).map(Worker.init)
             s.solo = ((j["solo"] as? [J]) ?? []).map(Session.init)
             s.locks = ((j["locks"] as? [J]) ?? []).map(LockInfo.init)
@@ -372,9 +375,9 @@ struct CapacityRow: View {
                 }
                 Divider().frame(height: 36)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Workers on \(on)/\(s.maxWorkers)").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                    Text("Workers on \(on)/\(s.visibleSlots)").font(.caption.weight(.semibold)).foregroundColor(.secondary)
                     HStack(spacing: 8) {
-                        ForEach(0..<s.maxWorkers, id: \.self) { i in
+                        ForEach(0..<s.visibleSlots, id: \.self) { i in
                             let w = i < on ? s.liveWorkers[i] : nil
                             ClawdView(color: w != nil ? forestGreen : idleGray, px: 2.2,
                                       frame: (w?.status == "working" && store.tick) ? 1 : 0)
@@ -677,7 +680,7 @@ struct DropSheet: View {
             }
             TextField("e.g. proofread and fix the formatting (optional)", text: $note, axis: .vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(2...5)
-            Text("The Judge decides whether an active Conductor takes this or a new one starts in the background.")
+            Text("The Judge decides whether an active Conductor takes this or it runs it with its own Worker.")
                 .font(.caption).foregroundColor(.secondary)
             HStack {
                 Spacer()
