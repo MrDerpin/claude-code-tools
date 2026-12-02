@@ -1,0 +1,1086 @@
+#!/usr/bin/env python3
+"""conductor: the command line behind the Conductor system.
+
+The Conductor is a lead Claude Code session (Opus) that starts Worker sessions (in the background by default,
+or in Terminal windows with --terminal), gives each one a playbook and a task, and stops them when they're done.
+This CLI does the bookkeeping: it launches workers, keeps the worker registry, reads the usage budget, and prints the JSON the
+dashboard app shows. The hook (hooks/conductor_hook.py) records what every Claude Code session is doing.
+
+Run `conductor help` for the commands. All state lives in <home>/state as small JSON files.
+"""
+import hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
+
+HOME = os.environ.get("CONDUCTOR_HOME") or os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+STATE = os.path.join(HOME, "state")
+PLAYBOOKS = os.path.join(HOME, "playbooks")
+EXAMPLES = os.path.join(HOME, "examples")
+EXAMPLE_KINDS = {
+    "writing": ("Writing samples", "Essays, reports, papers or emails you wrote yourself, in your natural voice. "
+                "Used by the Voice Editor and Proofreader. 2–5 pieces is plenty."),
+    "formatting": ("Formatted documents", "Write-ups formatted exactly how you like (headings, exhibits, citations, layout). "
+                   "Used by the Writeup Formatter. 1–3 documents."),
+    "models": ("Excel models", "Models or comps sheets in your house style (colors, number formats, layout). "
+               "Used by the Model Formatter. 1–2 files."),
+    "decks": ("Slide decks", "Decks or tear sheets whose look you want matched. Used by the Deck Polisher. 1–2 files."),
+}
+SKIP_NAMES = {"README.md", "NOTES.md", ".DS_Store"}
+CONFIG_PATH = os.path.join(HOME, "config.json")
+DEFAULTS = {
+    "conductor_model": "claude-opus-5-5",
+    "default_worker_model": "claude-sonnet-5-5",
+    "rate_limits_path": "~/Claude Usage/state/rate_limits.json",
+    "caps": {"conserve": 1, "normal": 3, "burn": 6},
+    "max_workers": 6,       # hard ceiling across all Conductors; --force can't pass it
+    "max_conductors": 3,
+    "lock_ttl_minutes": 30,
+    "usage_ledger_path": "~/Claude Usage Tracker/state/cost_cache.json",
+}
+# Public API list prices, $ per 1M tokens (input, output, cache read); cache writes 1.25x input (5 min) / 2x (1 h).
+# Same table as the Claude Usage tool, so the numbers match. Estimates at list price, not what a plan actually costs.
+PRICES = {"opus": (4.00, 20.00, 0.20), "sonnet": (2.00, 10.00, 0.10), "haiku": (0.10, 0.50, 0.01), "fable": (4.00, 20.00, 0.20)}
+CONDUCTOR_COLOR = "#D97757"
+SOLO_COLOR = "#9AA0A6"
+MODEL_NAMES = {"opus": "Opus", "sonnet": "Sonnet", "haiku": "Haiku", "fable": "Fable"}
+
+
+# ---------- small helpers ----------
+def cfg():
+    c = dict(DEFAULTS)
+    try: c.update(json.load(open(CONFIG_PATH)))
+    except Exception: pass
+    return c
+
+def d(*parts):
+    p = os.path.join(STATE, *parts)
+    os.makedirs(p, exist_ok=True)
+    return p
+
+def read_json(path, default=None):
+    try:
+        with open(path) as f: return json.load(f)
+    except Exception: return default
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "w") as f: json.dump(data, f, indent=1)
+    os.replace(tmp, path)  # atomic: the dashboard never reads half a file
+
+def alive(pid):
+    if not pid: return False
+    try: os.kill(int(pid), 0); return True
+    except ProcessLookupError: return False
+    except PermissionError: return True
+    except Exception: return False
+
+def log_event(kind, text, who="", color=""):
+    try:
+        with open(os.path.join(d(), "activity.jsonl"), "a") as f:
+            f.write(json.dumps({"t": time.time(), "kind": kind, "who": who, "text": text[:300], "color": color}) + "\n")
+    except Exception: pass
+
+def model_label(m):
+    """'claude-opus-5-5' -> 'Opus 5.5'."""
+    if not m: return "?"
+    s = str(m).lower()
+    fam = next((v for k, v in MODEL_NAMES.items() if k in s), None)
+    if not fam: return str(m)
+    ver = re.search(r"(\d+)[-.](\d+)", s) or re.search(r"(\d+)", s)
+    if not ver: return fam
+    return f"{fam} {ver.group(1)}.{ver.group(2)}" if ver.lastindex == 2 else f"{fam} {ver.group(1)}"
+
+def resolve_model(m):
+    aliases = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5", "fable": "claude-fable-5-2"}
+    return aliases.get((m or "").lower(), m)
+
+def short_path(p):
+    h = os.path.expanduser("~")
+    return ("~" + p[len(h):]) if p and p.startswith(h) else (p or "")
+
+def osa(lines, *args):
+    cmd = ["osascript"]
+    for l in lines: cmd += ["-e", l]
+    r = subprocess.run(cmd + list(args), capture_output=True, text=True, timeout=20)
+    return r.stdout.strip(), r.stderr.strip()
+
+def die(msg, code=1):
+    print(msg, file=sys.stderr); sys.exit(code)
+
+
+# ---------- registry ----------
+def sessions():
+    out = []
+    for fn in os.listdir(d("sessions")):
+        if fn.endswith(".json"):
+            s = read_json(os.path.join(STATE, "sessions", fn))
+            if s: out.append(s)
+    return out
+
+def workers():
+    out = []
+    for fn in os.listdir(d("workers")):
+        if fn.endswith(".json"):
+            w = read_json(os.path.join(STATE, "workers", fn))
+            if w: out.append(w)
+    return sorted(out, key=lambda w: w.get("num", 0))
+
+def save_worker(w): write_json(os.path.join(d("workers"), w["id"] + ".json"), w)
+
+def get_worker(wid):
+    w = read_json(os.path.join(d("workers"), wid + ".json"))
+    if not w: die(f"No worker called {wid}. Run `conductor list`.")
+    return w
+
+def my_session():
+    """The Claude Code session this command was run from (Bash inherits CLAUDE_PID / CLAUDE_CODE_SESSION_ID)."""
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if sid:
+        s = read_json(os.path.join(d("sessions"), sid + ".json"))
+        if s: return s
+    pid = os.environ.get("CLAUDE_PID")
+    for s in sessions():
+        if pid and str(s.get("pid")) == pid: return s
+    return None
+
+def live_conductors():
+    out = [s for s in sessions() if s.get("role") == "conductor" and s.get("status") != "ended" and alive(s.get("pid"))]
+    return sorted(out, key=lambda s: -(s.get("activity_at") or 0))
+
+def live_conductor():
+    """The main Conductor: the most recently active one, if several are open."""
+    cs = live_conductors()
+    return cs[0] if cs else None
+
+def refresh():
+    """Mark dead sessions/workers, drop stale files. Called before every read."""
+    now = time.time()
+    by_sid = {}
+    for s in sessions():
+        path = os.path.join(STATE, "sessions", s["id"] + ".json")
+        if s.get("status") != "ended" and s.get("pid") and not alive(s["pid"]):
+            s["status"] = "ended"; s["ended_at"] = now; write_json(path, s)
+        if s.get("status") == "ended" and now - s.get("ended_at", now) > 3600:
+            try: os.remove(path)
+            except OSError: pass
+            continue
+        by_sid[s["id"]] = s
+    for w in workers():
+        st = w.get("status")
+        if st in ("starting", "working", "idle", "done"):
+            s = by_sid.get(w.get("session_id") or "")
+            if w.get("pid") and not alive(w["pid"]):
+                has_report = os.path.exists(os.path.join(STATE, "results", w["id"] + ".md"))
+                w["status"] = "done" if st == "done" or has_report else "exited"
+                w["ended_at"] = now; w["pid"] = None; save_worker(w)
+            elif st == "starting" and not w.get("session_id") and now - w.get("spawned_at", now) > 180:
+                w["status"] = "failed"; w["ended_at"] = now; save_worker(w)
+            elif s and st in ("starting", "working", "idle"):
+                new = "working" if s.get("status") == "working" else "idle"
+                if new != st or w.get("model") != s.get("model"):
+                    w["status"] = new
+                    if s.get("model"): w["model"] = s["model"]
+                    save_worker(w)
+        if w.get("status") in ("exited", "stopped", "failed", "done") and not w.get("pid") and now - (w.get("ended_at") or now) > 7200:
+            archive_worker(w)
+            for p in (os.path.join(STATE, "workers", w["id"] + ".json"),):
+                try: os.remove(p)
+                except OSError: pass
+    return by_sid
+
+
+# ---------- budget ----------
+def budget():
+    c = cfg()
+    rl = read_json(os.path.expanduser(c["rate_limits_path"]), {}) or {}
+    five, week = rl.get("five_hour") or {}, rl.get("seven_day") or {}
+    now = time.time()
+    used, resets = five.get("used_percentage"), five.get("resets_at")
+    if resets and float(resets) < now: used, resets = None, None  # that window already reset; no fresh reading yet
+    mins = round((float(resets) - now) / 60) if resets else None
+    week_used = week.get("used_percentage")
+    if week_used is not None and week_used >= 90: mode, why = "conserve", f"weekly limit at {week_used:.0f}%"
+    elif used is None: mode, why = "normal", "no live usage reading (open any Claude Code session to refresh it)"
+    elif used >= 85: mode, why = "conserve", f"session {used:.0f}% used"
+    elif mins is not None and mins <= 60 and used <= 75:
+        mode, why = "burn", f"{mins} min left in the window with {100 - used:.0f}% unused — it's lost at reset"
+    else: mode, why = "normal", f"session {used:.0f}% used, resets in {mins} min" if mins is not None else "normal"
+    return {"used": used, "resets_at": resets, "minutes_left": mins, "week_used": week_used,
+            "mode": mode, "why": why, "cap": min(c["caps"][mode], c["max_workers"]), "max_workers": c["max_workers"],
+            "max_conductors": c["max_conductors"]}
+
+
+# ---------- playbooks ----------
+def parse_front(path):
+    try: text = open(path).read()
+    except Exception: return None
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    if not m: return None
+    meta = {}
+    for line in m.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1); meta[k.strip()] = v.strip().strip('"')
+    return meta
+
+def playbooks():
+    out = []
+    for name in sorted(os.listdir(PLAYBOOKS)):
+        p = os.path.join(PLAYBOOKS, name, "PLAYBOOK.md")
+        if name.startswith(("_", ".")) or name == "personal" or not os.path.isfile(p): continue
+        meta = parse_front(p) or {}
+        meta.update({"id": name, "path": p})
+        out.append(meta)
+    return out
+
+def write_directory():
+    rows = ["# Playbook Directory", "",
+            "Generated by `conductor playbooks --write` from each playbook's header. Don't edit by hand.",
+            "Conductor: read only this file to pick a playbook, then pass its id to `conductor spawn`. Workers read only their own PLAYBOOK.md.",
+            "", "| id | worker role | model | use when |", "|---|---|---|---|"]
+    for p in playbooks():
+        if p.get("hidden") == "true": continue
+        rows.append(f"| `{p['id']}` | {p.get('role', p['id'])} | {p.get('model', 'sonnet')} | {p.get('use_when', '')} |")
+    rows += ["", "Model guide: haiku = mechanical, high-volume, low judgment. sonnet = most support work. opus = only when the task needs real judgment and you can't do it yourself."]
+    with open(os.path.join(PLAYBOOKS, "DIRECTORY.md"), "w") as f: f.write("\n".join(rows) + "\n")
+
+
+# ---------- terminals ----------
+def open_terminal(script, activate):
+    lines = ["on run argv", 'tell application "Terminal"']
+    if activate: lines.append("activate")
+    lines += ['set t to do script ("bash " & quoted form of (item 1 of argv))', "delay 0.4",
+              "return id of front window", "end tell", "end run"]
+    out, err = osa(lines, script)
+    try: return int(out)
+    except ValueError:
+        if err: print("Terminal said: " + err, file=sys.stderr)
+        return None
+
+def close_window(wid):
+    if wid: osa(['tell application "Terminal"', f"try", f"close (every window whose id is {int(wid)})", "end try", "end tell"])
+
+def focus_window(wid):
+    if wid: osa(['tell application "Terminal"', "activate", "try",
+                 f"set index of (first window whose id is {int(wid)}) to 1", "end try", "end tell"])
+
+def launch_script(name, cwd, env, args, title):
+    lines = ["#!/bin/bash", f"cd {shlex.quote(cwd)} || exit 1"]
+    lines += [f"export {k}={shlex.quote(str(v))}" for k, v in env.items()]
+    lines += [f"printf '\\e]0;%s\\a' {shlex.quote(title)}", "exec claude " + " ".join(shlex.quote(a) for a in args)]
+    path = os.path.join(d("run"), name + ".sh")
+    with open(path, "w") as f: f.write("\n".join(lines) + "\n")
+    os.chmod(path, 0o755)
+    return path
+
+
+def run_headless(wid, cwd, env, args):
+    """Run `claude <args>` in the background with no window. Its event stream goes to state/logs/<id>.jsonl."""
+    log = open(os.path.join(d("logs"), wid + ".jsonl"), "a")
+    exe = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+    p = subprocess.Popen([exe, "--permission-mode", "auto", "--output-format", "stream-json", "--verbose"] + args,
+                         cwd=cwd, env={**os.environ, **{k: str(v) for k, v in env.items()}},
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    return p.pid
+
+
+# ---------- cost ----------
+def _price(model, u, as_model=None):
+    i, o, cr = PRICES[next((k for k in PRICES if k in (as_model or model or "")), "opus")]
+    cc = u.get("cache_creation") or {}
+    w5 = cc.get("ephemeral_5m_input_tokens", 0) if cc else u.get("cache_creation_input_tokens", 0)
+    w1 = cc.get("ephemeral_1h_input_tokens", 0)
+    return (u.get("input_tokens", 0) * i + u.get("output_tokens", 0) * o + u.get("cache_read_input_tokens", 0) * cr
+            + w5 * i * 1.25 + w1 * i * 2.0) / 1e6
+
+def _iso(ts):
+    import datetime as dt
+    try: return dt.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except Exception: return 0
+
+def scan_logs(paths):
+    """Incrementally parse Claude Code logs. Returns {path: {"offset", "replies": {key: [ts, $, opus $, tokens]}}}."""
+    cache_p = os.path.join(d(), "reply_cache.json")
+    cache = read_json(cache_p, {}) or {}
+    changed = False
+    for path in set(paths):
+        try: size = os.path.getsize(path)
+        except OSError: continue
+        c = cache.get(path)
+        if c and c["offset"] == size: continue
+        if not c or size < c["offset"]: c = {"offset": 0, "replies": {}}
+        try:
+            with open(path, "rb") as f: f.seek(c["offset"]); chunk = f.read()
+        except OSError: continue
+        end = chunk.rfind(b"\n") + 1
+        for line in chunk[:end].split(b"\n"):
+            if b'"usage"' not in line: continue
+            try: e = json.loads(line)
+            except Exception: continue
+            m = e.get("message") or {}
+            u = m.get("usage") if isinstance(m, dict) else None
+            if not u or str(m.get("model", "")).startswith("<"): continue
+            mo = m.get("model", "")
+            c["replies"][f"{m.get('id')}|{e.get('requestId', '')}"] = [
+                _iso(e.get("timestamp", "")), round(_price(mo, u), 6), round(_price(mo, u, "opus"), 6),
+                u.get("input_tokens", 0) + u.get("output_tokens", 0) + u.get("cache_creation_input_tokens", 0)]
+        c["offset"] += end; cache[path] = c; changed = True
+    if changed:
+        cutoff = time.time() - 2 * 86400
+        cache = {p: c for p, c in cache.items() if p in paths or any(r[0] >= cutoff for r in c["replies"].values())}
+        write_json(cache_p, cache)
+    return cache
+
+def cost_of(cache, paths, since=0):
+    seen = {}
+    for p in set(paths):
+        for k, r in (cache.get(p) or {}).get("replies", {}).items():
+            if r[0] >= since: seen[k] = r
+    return {"cost": round(sum(r[1] for r in seen.values()), 4), "opus_cost": round(sum(r[2] for r in seen.values()), 4),
+            "tokens": sum(r[3] for r in seen.values())}
+
+def group_paths(transcript):
+    """A session's log plus its subagents' logs."""
+    if not transcript: return []
+    import glob
+    return [transcript] + glob.glob(transcript[:-6] + "/**/*.jsonl", recursive=True)
+
+def transcript_cost(path):
+    paths = group_paths(path)
+    return cost_of(scan_logs(paths), paths)
+
+def window_logs(since):
+    """Every log on this Mac written to since `since` (the current 5-hour window)."""
+    root, out = os.path.expanduser("~/.claude/projects"), []
+    for dp, _, fns in os.walk(root):
+        for fn in fns:
+            if fn.endswith(".jsonl"):
+                p = os.path.join(dp, fn)
+                try:
+                    if os.path.getmtime(p) >= since: out.append(p)
+                except OSError: pass
+    return out
+
+def usage_shares(conductors, ws):
+    """% of the 5-hour session used by each Conductor + its Workers (session % x their share of this window's spend)."""
+    b = budget()
+    if b.get("used") is None or not b.get("resets_at"): return {}
+    since = float(b["resets_at"]) - 5 * 3600
+    sess_tx = lambda sid: (read_json(os.path.join(d("sessions"), (sid or "x") + ".json"), {}) or {}).get("transcript")
+    groups = {}
+    for c in conductors:
+        paths = group_paths(c.get("transcript"))
+        for w in ws:
+            if w.get("parent") == c["id"]: paths += group_paths(sess_tx(w.get("session_id")))
+        groups[c["id"]] = paths
+    allp = window_logs(since)
+    cache = scan_logs(allp + [p for ps in groups.values() for p in ps])
+    total = cost_of(cache, allp, since)["cost"]
+    if total <= 0: return {}
+    return {cid: round(min(b["used"], b["used"] * cost_of(cache, ps, since)["cost"] / total), 2) for cid, ps in groups.items()}
+
+def worker_cost(w):
+    s = read_json(os.path.join(d("sessions"), (w.get("session_id") or "x") + ".json")) or {}
+    return transcript_cost(s.get("transcript") or w.get("transcript"))
+
+def archive_worker(w):
+    """Before a worker leaves the dashboard, keep one line of history (for the Usage tab)."""
+    c = worker_cost(w)
+    with open(os.path.join(d(), "history.jsonl"), "a") as f:
+        f.write(json.dumps({"id": w["id"], "role": w.get("role"), "color": w.get("color"), "model": w.get("model"),
+                            "status": w.get("status"), "t": w.get("spawned_at"), "task": (w.get("task") or "")[:120], **c}) + "\n")
+
+def usage_summary():
+    """Totals from the Claude Usage ledger (every Claude Code reply on this Mac) + this system's worker history."""
+    import datetime as dt
+    led = read_json(os.path.expanduser(cfg()["usage_ledger_path"]), {}) or {}
+    replies = {}
+    for c in led.values():
+        for k, v in (c.get("replies") or {}).items():
+            if len(v) >= 4: replies[k] = v
+    now = dt.datetime.now()
+    day0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week0 = day0 - dt.timedelta(days=(day0.weekday() + 1) % 7)  # weeks start Sunday, like the Claude Usage app
+    month0, year0 = day0.replace(day=1), day0.replace(month=1, day=1)
+    b = budget()
+    win0 = (float(b["resets_at"]) - 5 * 3600) if b.get("resets_at") else (time.time() - 5 * 3600)
+    periods = {"window": win0, "today": day0.timestamp(), "week": week0.timestamp(),
+               "month": month0.timestamp(), "year": year0.timestamp()}
+    tot = {k: {"cost": 0.0, "tokens": 0} for k in periods}
+    days = {}
+    first14 = (day0 - dt.timedelta(days=13)).timestamp()
+    for _, cost, toks, ts in replies.values():
+        for k, start in periods.items():
+            if ts >= start: tot[k]["cost"] += cost; tot[k]["tokens"] += toks
+        if ts >= first14:
+            key = dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+            dd = days.setdefault(key, {"cost": 0.0, "tokens": 0}); dd["cost"] += cost; dd["tokens"] += toks
+    # Chart series for every range the Usage tab offers: (key, bucket, count)
+    def bucket_start(t, unit):
+        x = dt.datetime.fromtimestamp(t)
+        if unit == "hour": return x.replace(minute=0, second=0, microsecond=0)
+        x = x.replace(hour=0, minute=0, second=0, microsecond=0)
+        if unit == "day": return x
+        if unit == "week": return x - dt.timedelta(days=(x.weekday() + 1) % 7)
+        return x.replace(day=1)
+    def step_back(x, unit, n):
+        if unit == "hour": return x - dt.timedelta(hours=n)
+        if unit == "day": return x - dt.timedelta(days=n)
+        if unit == "week": return x - dt.timedelta(weeks=n)
+        m = x.month - 1 - n
+        return x.replace(year=x.year + m // 12, month=m % 12 + 1)
+    fmt = {"hour": "%-I %p", "day": "%-m/%-d", "week": "%-m/%-d", "month": "%b"}
+    ranges = [("1D", "hour", 24), ("7D", "day", 7), ("14D", "day", 14), ("1M", "day", 30),
+              ("3M", "week", 13), ("6M", "week", 26), ("1Y", "month", 12), ("3Y", "month", 36)]
+    all_series = {}
+    for key, unit, n in ranges:
+        last = bucket_start(time.time(), unit)
+        starts = [step_back(last, unit, i) for i in range(n - 1, -1, -1)]
+        idx = {b: i for i, b in enumerate(starts)}
+        pts = [{"label": b.strftime("%b '%y" if key == "3Y" else fmt[unit]),
+                "full": b.strftime({"hour": "%a %-I %p", "day": "%a %b %-d", "week": "Week of %b %-d", "month": "%B %Y"}[unit]),
+                "cost": 0.0, "tokens": 0} for b in starts]
+        first = starts[0].timestamp()
+        for _, cost, toks, ts in replies.values():
+            if ts < first: continue
+            i = idx.get(bucket_start(ts, unit))
+            if i is not None: pts[i]["cost"] += cost; pts[i]["tokens"] += toks
+        for p in pts: p["cost"] = round(p["cost"], 4)
+        all_series[key] = pts
+    series = []
+    for i in range(13, -1, -1):
+        day = day0 - dt.timedelta(days=i); key = day.strftime("%Y-%m-%d")
+        series.append({"date": key, "label": day.strftime("%a %-m/%-d"), **days.get(key, {"cost": 0.0, "tokens": 0})})
+    # workers: today's history + whoever is still on the dashboard
+    hist = []
+    try:
+        for line in open(os.path.join(d(), "history.jsonl")):
+            try: h = json.loads(line)
+            except Exception: continue
+            if (h.get("t") or 0) >= day0.timestamp(): hist.append(h)
+    except OSError: pass
+    on_board = []
+    for w in workers():
+        on_board.append({"id": w["id"], "role": w.get("role"), "color": w.get("color"), "model": w.get("model"),
+                         "status": w.get("status"), "t": w.get("spawned_at"), "task": (w.get("task") or "")[:120], **worker_cost(w)})
+    seen_ids = {(h["id"], h.get("t")) for h in on_board}
+    rows = on_board + [h for h in hist if (h["id"], h.get("t")) not in seen_ids]
+    for r in rows: r["model_label"] = model_label(r.get("model")); r["saved"] = round(r["opus_cost"] - r["cost"], 4)
+    rows.sort(key=lambda r: -(r.get("t") or 0))
+    c = live_conductor()
+    return {"budget": b, "totals": tot, "days": series, "series": all_series, "workers": rows,
+            "workers_cost": round(sum(r["cost"] for r in rows), 4), "workers_saved": round(sum(r["saved"] for r in rows), 4),
+            "conductor_cost": transcript_cost(c.get("transcript")) if c else None,
+            "ledger_found": bool(led)}
+
+
+# ---------- commands ----------
+def cmd_start(a):
+    """start [dir] [--force]: open the Conductor (Opus) in a new Terminal window."""
+    force = "--force" in a; a = [x for x in a if x != "--force"]
+    cs = live_conductors()
+    if len(cs) >= cfg()["max_conductors"]:
+        die(f"{len(cs)} Conductors are already open (the max is {cfg()['max_conductors']}). Use one of them or close one.")
+    if cs and not force:
+        print(f"A Conductor is already running (pid {cs[0].get('pid')}). Focusing it. Use --force to open another.")
+        focus_window((read_json(os.path.join(d(), "conductor.json"), {}) or {}).get("window_id")); return
+    name = "Conductor" if not cs else f"Conductor {len(cs) + 1}"
+    cwd = os.path.abspath(os.path.expanduser(a[0])) if a else os.path.expanduser("~")
+    model = cfg()["conductor_model"]
+    script = launch_script("conductor", cwd, {"CONDUCTOR_ROLE": "conductor", "CONDUCTOR_RANK": 0, "CONDUCTOR_HOME": HOME,
+                                              "CONDUCTOR_NAME": name},
+                           ["--model", model, "-n", name, "--append-system-prompt-file", os.path.join(HOME, "CONDUCTOR.md")], name)
+    win = open_terminal(script, activate=True)
+    write_json(os.path.join(d(), "conductor.json"), {"say": "Starting up", "updated": time.time(), "window_id": win, "cwd": cwd})
+    log_event("conductor", f"Conductor started in {short_path(cwd)} on {model_label(model)}", "Conductor", CONDUCTOR_COLOR)
+    print(f"Opened the Conductor ({model_label(model)}) in {short_path(cwd)}.")
+
+def cmd_count(a):
+    """count: how many Conductors are open (used by the claude shell wrapper)."""
+    refresh(); print(len(live_conductors()))
+
+def cmd_live(a):
+    """live: exit 0 if a Conductor is running, 1 if not (used by the claude shell wrapper)."""
+    refresh()
+    sys.exit(0 if live_conductor() else 1)
+
+def cmd_claim(a):
+    """claim: make the session you run this from the Conductor (use from inside Claude Code)."""
+    s = my_session()
+    if not s: die("Run this from inside a Claude Code session.")
+    others = [c for c in live_conductors() if c["id"] != s["id"]]
+    if s.get("role") == "conductor": print(f"This session is already {s.get('name')}."); return
+    if len(others) >= cfg()["max_conductors"]: die(f"{len(others)} Conductors are already open (the max). Close one first.")
+    taken = {c.get("name") for c in others}
+    name = next(n for n in ["Conductor"] + [f"Conductor {i}" for i in range(2, 10)] if n not in taken)
+    s["role"], s["rank"], s["name"] = "conductor", 0, name
+    write_json(os.path.join(d("sessions"), s["id"] + ".json"), s)
+    log_event("conductor", f"A session joined as {name}", name, CONDUCTOR_COLOR)
+    print(f"You're {name} now. Operating manual: " + os.path.join(HOME, "CONDUCTOR.md") + " (read it if you haven't).")
+    if "opus" not in (s.get("model") or "opus"): print("Note: this session isn't on Opus. Switch with /model opus for the best results.")
+
+def cmd_spawn(a):
+    """spawn <playbook> "<task>" [--model m] [--dir path] [--files a,b] [--terminal] [--force]: start a Worker.
+        Headless by default (runs in the background, no window, exits when done). --terminal opens a visible window instead.
+        If every slot is taken and other Conductors hold Workers, it files a request to borrow one (see `requests`)."""
+    opts, pos, i = {}, [], 0
+    while i < len(a):
+        if a[i].startswith("--") and a[i] not in ("--force", "--terminal"):
+            opts[a[i][2:]] = a[i + 1] if i + 1 < len(a) else ""; i += 2
+        else:
+            if a[i] not in ("--force", "--terminal"): pos.append(a[i])
+            i += 1
+    if len(pos) < 2: die('Usage: conductor spawn <playbook> "<task>" [--model sonnet] [--dir path] [--files a,b]')
+    pb_id, task = pos[0], " ".join(pos[1:])
+    pb = next((p for p in playbooks() if p["id"] == pb_id), None)
+    if not pb: die(f"No playbook '{pb_id}'. Options: " + ", ".join(p["id"] for p in playbooks()))
+    refresh()
+    b = budget()
+    live = [w for w in workers() if w.get("status") in ("starting", "working", "idle")]
+    me = my_session() or {}
+    if me.get("role") == "conductor": parent = me["id"]
+    elif me.get("worker_id"): parent = (read_json(os.path.join(d("workers"), me["worker_id"] + ".json"), {}) or {}).get("parent")
+    else: parent = None   # dropped files, `conductor learn`, or run from a plain shell -> the Inbox row
+    spec = {"playbook": pb_id, "task": task, "model": opts.get("model"), "files": opts.get("files") or "",
+            "dir": opts.get("dir") or me.get("cwd") or os.getcwd(), "headless": "--terminal" not in a, "parent": parent}
+    full = len(live) >= b["max_workers"] or (len(live) >= b["cap"] and "--force" not in a)
+    if full:
+        others = [w for w in live if w.get("parent") and w.get("parent") != parent and alive_conductor(w["parent"])]
+        if me.get("role") == "conductor" and others:
+            rid = file_request(me, spec, others)
+            print(f"Every Worker slot is taken ({len(live)} running), and other Conductors hold {len(others)} of them. "
+                  f"Filed request {rid} to borrow one. They have 30 seconds to give one up; otherwise the Judge decides. "
+                  f"If it's granted, your Worker starts by itself. Check with `conductor requests` or `conductor list`. Carry on meanwhile.")
+            return
+        if len(live) >= b["max_workers"]:
+            die(f"{len(live)} Workers are already running, which is the maximum ({b['max_workers']}) across all Conductors. "
+                "Wait for one to finish or kill one.")
+        die(f"Budget mode is '{b['mode']}' ({b['why']}): cap is {b['cap']} live worker(s) and {len(live)} are open. "
+            "Finish or kill one first, or add --force if it's clearly worth it.")
+    do_spawn(spec)
+
+def do_spawn(spec):
+    pb = next(p for p in playbooks() if p["id"] == spec["playbook"])
+    pb_id, task, parent, headless = spec["playbook"], spec["task"], spec.get("parent"), spec.get("headless", True)
+    b = budget()
+    live = [w for w in workers() if w.get("status") in ("starting", "working", "idle")]
+    model = resolve_model(spec.get("model") or pb.get("model") or cfg()["default_worker_model"])
+    num = max([w.get("num", 0) for w in workers()] + [read_json(os.path.join(d(), "counter.json"), {}).get("n", 0)]) + 1
+    write_json(os.path.join(d(), "counter.json"), {"n": num})
+    wid = f"w{num}"
+    rank = max([w.get("rank", 1) for w in live] + [1]) + 1
+    cwd = os.path.abspath(os.path.expanduser(spec.get("dir") or os.getcwd()))
+    files = [f.strip() for f in (spec.get("files") or "").split(",") if f.strip()]
+    result_path = os.path.join(d("results"), wid + ".md")
+    prompt = "\n".join([
+        f"You are Worker {wid} ({pb.get('role', pb_id)}), rank #{rank} under the Conductor.",
+        f"The Conductor folder ($CONDUCTOR_HOME in playbooks) is {HOME}.",
+        f"1. Read your playbook: {pb['path']} (open other files in that folder only if the playbook says to).",
+        f"2. Do this task:\n\n{task}\n",
+        ("3. Files in scope (edit only these): " + "; ".join(files)) if files else "3. No files were assigned for editing. If you need to edit one, ask the Conductor first.",
+        f"4. When finished, write your report to {result_path}, run `conductor done \"<one-line summary>\"`, and stop.",
+    ])
+    title = f"{wid} · {pb.get('role', pb_id)}"
+    with open(os.path.join(d("run"), wid + ".prompt.md"), "w") as f: f.write(prompt)
+    env = {"CONDUCTOR_ROLE": "worker", "CONDUCTOR_WORKER": wid, "CONDUCTOR_RANK": rank, "CONDUCTOR_HOME": HOME}
+    base = ["--model", model, "--append-system-prompt-file", os.path.join(PLAYBOOKS, "_worker-base.md")]
+    w = {"id": wid, "num": num, "playbook": pb_id, "role": pb.get("role", pb_id), "color": pb.get("color", "#4A90D9"),
+         "model": model, "rank": rank, "task": task, "dir": cwd, "files": files, "status": "starting",
+         "headless": headless, "spawned_at": time.time(), "window_id": None, "session_id": None, "pid": None,
+         "summary": "", "progress": "", "parent": parent}
+    save_worker(w)
+    if headless:
+        w["pid"] = run_headless(wid, cwd, env, base + ["-p", prompt])
+    else:
+        script = launch_script(wid, cwd, env, base + ["-n", title, prompt], title)
+        w["window_id"] = open_terminal(script, activate=False)
+    save_worker(w)
+    log_event("spawn", f"{wid} ({w['role']}, {model_label(model)}): {task[:140]}", wid, w["color"])
+    print(f"Spawned {wid} — {w['role']} on {model_label(model)}, rank #{rank}, {'in the background' if headless else 'in a Terminal window'}, in {short_path(cwd)}. "
+          f"Budget: {b['mode']} ({len(live) + 1}/{b['cap']}). Its report will land in {result_path}.")
+    return wid
+
+
+# ---------- borrowing Workers between Conductors ----------
+def alive_conductor(sid):
+    s = read_json(os.path.join(d("sessions"), sid + ".json"), {}) or {}
+    return s.get("role") == "conductor" and s.get("status") != "ended" and alive(s.get("pid"))
+
+def conductor_name(sid):
+    return (read_json(os.path.join(d("sessions"), (sid or "x") + ".json"), {}) or {}).get("name") or "a Conductor"
+
+def file_request(me, spec, others):
+    n = len(os.listdir(d("requests"))) + 1
+    rid = f"r{n}"
+    while os.path.exists(os.path.join(d("requests"), rid + ".json")): n += 1; rid = f"r{n}"
+    owners = sorted({w["parent"] for w in others})
+    req = {"id": rid, "from": me["id"], "from_name": me.get("name") or "Conductor", "created": time.time(),
+           "deadline": time.time() + 30, "spec": spec, "owners": owners, "declined": {}, "status": "open",
+           "notified": [], "outcome_seen": False, "decided_by": None, "reason": "", "freed": None}
+    write_json(os.path.join(d("requests"), rid + ".json"), req)
+    pb = next((p for p in playbooks() if p["id"] == spec["playbook"]), {})
+    log_event("request", f"{req['from_name']} asked for a Worker slot ({pb.get('role', spec['playbook'])}): {spec['task'][:100]}",
+              req["from_name"], CONDUCTOR_COLOR)
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "_negotiate", rid], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return rid
+
+def load_req(rid):
+    r = read_json(os.path.join(d("requests"), rid + ".json"))
+    if not r: die(f"No request {rid}. See `conductor requests`.")
+    return r
+
+def save_req(r): write_json(os.path.join(d("requests"), r["id"] + ".json"), r)
+
+def stop_worker(w, why):
+    """Stop a Worker to free its slot (used by yield and by the Judge)."""
+    if w.get("pid") and alive(w["pid"]):
+        try:
+            if w.get("headless"): os.killpg(os.getpgid(int(w["pid"])), signal.SIGTERM)
+            else: os.kill(int(w["pid"]), signal.SIGTERM)
+        except Exception: pass
+        for _ in range(10):
+            if not alive(w["pid"]): break
+            time.sleep(0.3)
+    if not w.get("headless"): close_window(w.get("window_id"))
+    release_locks(w.get("session_id"))
+    w.update({"status": "stopped", "ended_at": time.time(), "pid": None, "summary": why})
+    save_worker(w)
+
+def cmd_requests(a):
+    """requests: open requests from Conductors that want to borrow a Worker slot."""
+    rs = [read_json(os.path.join(d("requests"), f)) for f in sorted(os.listdir(d("requests")))]
+    rs = [r for r in rs if r and (r["status"] == "open" or time.time() - r["created"] < 1800)]
+    if not rs: print("No requests."); return
+    for r in rs:
+        left = max(0, int(r["deadline"] - time.time()))
+        print(f"  {r['id']}  {r['status']:<8} from {r['from_name']}: {r['spec']['playbook']} — {r['spec']['task'][:70]}"
+              + (f"  ({left}s left)" if r["status"] == "open" else f"  [{r.get('decided_by') or ''}] {r.get('reason', '')[:80]}"))
+
+def cmd_yield(a):
+    """yield <request> <worker id>: give one of your Workers' slots to the Conductor that asked (the Worker is stopped)."""
+    if len(a) < 2: die("Usage: conductor yield <request id> <worker id>")
+    r, w = load_req(a[0]), get_worker(a[1])
+    me = my_session() or {}
+    if r["status"] != "open": die(f"{r['id']} is already {r['status']}.")
+    if me.get("role") == "conductor" and w.get("parent") != me["id"]: die(f"{w['id']} isn't yours to give up.")
+    stop_worker(w, f"Slot given to {r['from_name']} (request {r['id']})")
+    r.update({"status": "granted", "decided_by": me.get("name") or "a Conductor", "freed": w["id"],
+              "reason": f"{me.get('name') or 'A Conductor'} gave up {w['id']}"})
+    save_req(r)
+    log_event("yield", f"{me.get('name') or 'A Conductor'} gave up {w['id']} for {r['from_name']}", me.get("name") or "", CONDUCTOR_COLOR)
+    print(f"Gave up {w['id']}. {r['from_name']}'s Worker starts now.")
+
+def cmd_decline(a):
+    """decline <request> "<why>": keep your Workers. If every Conductor asked declines, the Judge decides right away."""
+    if not a: die('Usage: conductor decline <request id> "<why your Workers matter more>"')
+    r = load_req(a[0]); me = my_session() or {}
+    if r["status"] != "open": die(f"{r['id']} is already {r['status']}.")
+    r["declined"][me.get("id") or "?"] = " ".join(a[1:])[:300] or "no reason given"
+    save_req(r)
+    log_event("decline", f"{me.get('name') or 'A Conductor'} declined {r['id']}: {r['declined'][me.get('id') or '?']}", me.get("name") or "", CONDUCTOR_COLOR)
+    print("Declined. If no Conductor gives a slot up, the Judge decides.")
+
+def run_judge(r, candidates):
+    """Hidden Opus session that settles the dispute. Its decision overrides every Conductor."""
+    def who(sid):
+        say = (read_json(os.path.join(d("say"), sid + ".json"), {}) or {}).get("say")
+        s = read_json(os.path.join(d("sessions"), sid + ".json"), {}) or {}
+        return f"{s.get('name', 'Conductor')} — working in {short_path(s.get('cwd'))}; focus: {say or s.get('activity') or 'unknown'}"
+    pb = next((p for p in playbooks() if p["id"] == r["spec"]["playbook"]), {})
+    lines = [f"- {w['id']} ({w.get('role')}, {model_label(w.get('model'))}) owned by {conductor_name(w.get('parent'))}: "
+             f"task \"{(w.get('task') or '')[:200]}\"; running {int((time.time() - w.get('spawned_at', time.time())) / 60)} min; "
+             f"latest: {w.get('progress') or 'no progress note'}" for w in candidates]
+    declines = "\n".join(f"- {conductor_name(k)}: {v}" for k, v in r["declined"].items()) or "- (no replies within 30 seconds)"
+    prompt = f"""You are the Judge in the Conductor system. Up to 3 lead Claude sessions ("Conductors") work for one person, the user, on separate projects. They share a fixed pool of Worker slots, and every slot is taken. Your ruling is final and overrides every Conductor. Don't use any tools. Just decide.
+
+Request {r['id']} from {who(r['from'])}
+It wants a new {pb.get('role', r['spec']['playbook'])} Worker for: "{r['spec']['task'][:600]}"
+
+Workers you could stop to free a slot:
+{chr(10).join(lines)}
+
+Other Conductors' replies:
+{declines}
+
+Decide what's worth more to the user right now: the new task, or the least valuable running Worker above. Prefer stopping a Worker that just started, duplicates other work, or is low-stakes polish. Avoid stopping work that's nearly done or tied to something due soon. Deny if the request can reasonably wait a few minutes for a slot to free up.
+
+Reply with only one JSON object and nothing else:
+{{"decision": "grant", "take_from": "<worker id>", "reason": "<one sentence>"}}
+or
+{{"decision": "deny", "reason": "<one sentence>"}}"""
+    exe = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
+    env = {**os.environ, "CONDUCTOR_ROLE": "judge", "CONDUCTOR_HOME": HOME}
+    try:
+        out = subprocess.run([exe, "-p", prompt, "--model", cfg()["conductor_model"], "--output-format", "json",
+                              "--permission-mode", "auto"], capture_output=True, text=True, timeout=180, env=env,
+                             cwd=HOME, stdin=subprocess.DEVNULL).stdout
+        text = (json.loads(out) or {}).get("result", "") if out.strip().startswith("{") else out
+        m = re.search(r"\{.*\}", text, re.S)
+        return json.loads(m.group(0)) if m else {"decision": "deny", "reason": "The Judge gave no clear ruling."}
+    except Exception as e:
+        return {"decision": "deny", "reason": f"The Judge couldn't run ({type(e).__name__})."}
+
+def cmd__negotiate(a):
+    """(internal) waits up to 30 s for a Conductor to yield, then asks the Judge; starts the Worker if granted."""
+    rid = a[0]
+    while True:
+        r = read_json(os.path.join(d("requests"), rid + ".json"))
+        if not r: return
+        if r["status"] == "granted": break
+        if r["status"] != "open": return
+        refresh()
+        live = [w for w in workers() if w.get("status") in ("starting", "working", "idle")]
+        b = budget()
+        if len(live) < b["cap"]:   # a slot freed up on its own
+            r.update({"status": "granted", "decided_by": "a free slot", "reason": "A Worker finished, so a slot opened up."}); save_req(r); break
+        owners_left = [o for o in r["owners"] if alive_conductor(o) and o not in r["declined"]]
+        if time.time() >= r["deadline"] or not owners_left:
+            candidates = [w for w in live if w.get("parent") and w["parent"] != r["from"]]
+            if not candidates:
+                r.update({"status": "granted", "decided_by": "a free slot", "reason": "The other Conductors' Workers finished."}); save_req(r); break
+            log_event("judge", f"No agreement on {rid} after 30 s. The Judge is deciding.", "Judge", "#6B6B6B")
+            v = run_judge(r, candidates)
+            r = read_json(os.path.join(d("requests"), rid + ".json")) or r
+            if r["status"] != "open": continue
+            take = next((w for w in candidates if w["id"] == v.get("take_from")), None)
+            if v.get("decision") == "grant" and take:
+                stop_worker(take, f"Stopped by the Judge to free a slot for {r['from_name']}: {v.get('reason', '')}"[:300])
+                r.update({"status": "granted", "decided_by": "Judge", "freed": take["id"], "reason": v.get("reason", "")})
+                log_event("judge", f"Judge: {take['id']}'s slot goes to {r['from_name']}. {v.get('reason', '')}", "Judge", "#6B6B6B")
+            else:
+                r.update({"status": "denied", "decided_by": "Judge", "reason": v.get("reason", "")})
+                log_event("judge", f"Judge denied {r['from_name']}'s request: {v.get('reason', '')}", "Judge", "#6B6B6B")
+            save_req(r)
+            if r["status"] != "granted": return
+            break
+        time.sleep(1)
+    r = read_json(os.path.join(d("requests"), rid + ".json"))
+    if r and not r.get("spawned"):
+        try:
+            r["worker"] = do_spawn(r["spec"]); r["spawned"] = True
+        except SystemExit:
+            r["status"], r["reason"] = "denied", "Granted, but the Worker couldn't start."
+        save_req(r)
+
+def cmd_list(a):
+    """list: everything that's running."""
+    refresh()
+    c = live_conductor()
+    say = read_json(os.path.join(d(), "conductor.json"), {}) or {}
+    b = budget()
+    print(f"Budget: {b['mode'].upper()} — {b['why']}. Worker cap {b['cap']}.")
+    print(f"Conductor: {'LIVE · ' + model_label(c.get('model')) + ' · ' + (say.get('say') or c.get('activity') or '') if c else 'not running'}")
+    ws = workers()
+    if ws:
+        print("Workers:")
+        for w in ws:
+            age = int((time.time() - w.get("spawned_at", time.time())) / 60)
+            line = w.get("summary") or w.get("progress") or w.get("activity") or w["task"][:70]
+            print(f"  {w['id']:<4} #{w['rank']:<2} {w['status']:<8} {model_label(w.get('model')):<11} {w['role']:<22} {age:>3}m  {line}")
+    solo = [s for s in sessions() if s.get("role") == "solo" and s.get("status") != "ended"]
+    if solo:
+        print("Your other sessions:")
+        for s in solo: print(f"  {model_label(s.get('model')):<11} {s.get('status', ''):<8} {short_path(s.get('cwd')):<40} {s.get('activity', '')[:60]}")
+
+def cmd_kill(a):
+    """kill <id>|all: stop a Worker (and close its window if it has one)."""
+    if not a: die("Usage: conductor kill <worker id>|all")
+    targets = [w for w in workers() if w.get("status") in ("starting", "working", "idle", "done")] if a[0] == "all" else [get_worker(a[0])]
+    for w in targets:
+        if w.get("pid") and alive(w["pid"]):
+            try:
+                if w.get("headless"): os.killpg(os.getpgid(int(w["pid"])), signal.SIGTERM)
+                else: os.kill(int(w["pid"]), signal.SIGTERM)
+            except Exception: pass
+            for _ in range(10):
+                if not alive(w["pid"]): break
+                time.sleep(0.3)
+            if alive(w["pid"]):
+                try: os.kill(int(w["pid"]), signal.SIGKILL)
+                except Exception: pass
+        time.sleep(0.3)
+        if not w.get("headless"): close_window(w.get("window_id"))
+        release_locks(w.get("session_id"))
+        if w.get("status") != "done": w["status"] = "stopped"
+        w["ended_at"], w["pid"] = time.time(), None
+        save_worker(w)
+        log_event("kill", f"{w['id']} closed", w["id"], w.get("color", ""))
+        print(f"Closed {w['id']}.")
+
+def cmd_focus(a):
+    """focus <id>|conductor: bring that Terminal window to the front."""
+    if not a: die("Usage: conductor focus <worker id>|conductor")
+    if a[0] == "conductor":
+        focus_window((read_json(os.path.join(d(), "conductor.json"), {}) or {}).get("window_id")); return
+    w = get_worker(a[0])
+    if w.get("headless"): die(f"{w['id']} runs in the background, so there's no window. Its report: state/results/{w['id']}.md")
+    focus_window(w.get("window_id"))
+
+def _worker_from_args(a):
+    if a and re.fullmatch(r"w\d+", a[0]): return get_worker(a[0]), a[1:]
+    wid = os.environ.get("CONDUCTOR_WORKER")
+    if not wid: die("Which worker? Pass the id first, e.g. conductor done w3 \"summary\".")
+    return get_worker(wid), a
+
+def cmd_done(a):
+    """done [id] "<summary>": a worker marks its task finished (its report goes in state/results/<id>.md)."""
+    w, rest = _worker_from_args(a)
+    w["status"], w["summary"], w["finished_at"] = "done", " ".join(rest)[:300], time.time()
+    save_worker(w)
+    release_locks(w.get("session_id"))
+    log_event("done", f"{w['id']} finished: {w['summary']}", w["id"], w.get("color", ""))
+    print(f"Marked {w['id']} done. The Conductor has been notified on the dashboard; stop here.")
+
+def cmd_tell(a):
+    """tell <id> "<message>": follow-up for a finished background Worker. It resumes its own session, so its context is
+        cached and cheap. (For a Worker in a Terminal window, use SendMessage instead.)"""
+    if len(a) < 2: die('Usage: conductor tell <worker id> "<message>"')
+    w = get_worker(a[0]); msg = " ".join(a[1:])
+    if not w.get("headless"):
+        die(f"{w['id']} runs in a Terminal window. Use your SendMessage tool to \"{w['id']} · {w['role']}\" instead.")
+    if w.get("pid") and alive(w["pid"]): die(f"{w['id']} is still working. Wait for it to finish (or kill it), then tell it.")
+    if not w.get("session_id"): die(f"{w['id']} never started a session, so there's nothing to resume. Spawn a new Worker.")
+    refresh(); b = budget()
+    live = [x for x in workers() if x.get("status") in ("starting", "working", "idle")]
+    if len(live) >= b["max_workers"] or (len(live) >= b["cap"] and "--force" not in a):
+        die(f"Worker cap reached ({len(live)} running; {b['mode']} allows {b['cap']}, hard max {b['max_workers']}).")
+    env = {"CONDUCTOR_ROLE": "worker", "CONDUCTOR_WORKER": w["id"], "CONDUCTOR_RANK": w["rank"], "CONDUCTOR_HOME": HOME}
+    msg += f"\n\nWhen finished, update your report at {os.path.join(STATE, 'results', w['id'] + '.md')} and run `conductor done \"<summary>\"` again."
+    w["pid"] = run_headless(w["id"], w["dir"], env, ["--model", w["model"], "--resume", w["session_id"], "-p", msg])
+    w.update({"status": "working", "summary": "", "ended_at": None})
+    save_worker(w)
+    sp = os.path.join(d("sessions"), w["session_id"] + ".json")  # same session id: reopen its record
+    s = read_json(sp)
+    if s:
+        s.update({"status": "working", "pid": w["pid"], "activity": "Follow-up: " + msg[:80]}); s.pop("ended_at", None); write_json(sp, s)
+    log_event("tell", f"Conductor → {w['id']}: {msg[:140]}", w["id"], w.get("color", ""))
+    print(f"Sent to {w['id']}; it's working on it in the background.")
+
+def ensure_examples():
+    """Create examples/<kind>/ with a README for each kind (safe to run any time; never touches user files)."""
+    top = os.path.join(EXAMPLES, "README.md")
+    os.makedirs(EXAMPLES, exist_ok=True)
+    if not os.path.exists(top):
+        with open(top, "w") as f:
+            f.write("# Your work examples\n\nDrop examples of your own work into these folders so Workers format and edit "
+                    "the way you do:\n\n" + "".join(f"- **{k}/**: {v[1]}\n" for k, v in EXAMPLE_KINDS.items()) +
+                    "\nThen click **Learn From My Examples** in the Conductor menu (or run `conductor learn`). A Worker reads "
+                    "your examples once and writes a short NOTES.md of rules in each folder. Other Workers read only those notes, "
+                    "which keeps them cheap. Add more examples any time and learn again. You can also edit NOTES.md by hand.\n\n"
+                    "Any of .docx, .pdf, .md, .txt, .xlsx and .pptx works. These files stay on your Mac.\n")
+    for k, (title, desc) in EXAMPLE_KINDS.items():
+        dpath = os.path.join(EXAMPLES, k); os.makedirs(dpath, exist_ok=True)
+        rp = os.path.join(dpath, "README.md")
+        if not os.path.exists(rp):
+            with open(rp, "w") as f: f.write(f"# {title}\n\n{desc}\n\nDrop files here, then run Learn From My Examples.\n")
+
+def examples_status():
+    ensure_examples()
+    out = []
+    for k, (title, desc) in EXAMPLE_KINDS.items():
+        dpath = os.path.join(EXAMPLES, k)
+        files = [f for f in os.listdir(dpath) if f not in SKIP_NAMES and not f.startswith((".", "~$"))]
+        newest = max([os.path.getmtime(os.path.join(dpath, f)) for f in files] or [0])
+        notes = os.path.join(dpath, "NOTES.md")
+        nt = os.path.getmtime(notes) if os.path.exists(notes) else 0
+        state = "learned" if nt and nt >= newest else ("ready" if files else ("notes" if nt else "empty"))
+        if nt and files and newest > nt: state = "stale"
+        out.append({"kind": k, "title": title, "desc": desc, "files": len(files), "has_notes": bool(nt), "state": state,
+                    "path": dpath, "notes_at": nt or None})
+    return out
+
+def cmd_examples(a):
+    """examples: what's in examples/ (your work samples) and whether it's been learned."""
+    st = examples_status()
+    if "--json" in a: print(json.dumps(st)); return
+    words = {"learned": "learned ✓", "stale": "new files, run `conductor learn`", "ready": "files added, run `conductor learn`",
+             "notes": "notes only (no example files)", "empty": "empty, add examples"}
+    print(f"Examples folder: {short_path(EXAMPLES)}")
+    for e in st: print(f"  {e['kind']:<11} {e['files']} file(s) · {words[e['state']]}")
+
+def cmd_learn(a):
+    """learn [writing|formatting|models|decks]: distill new work examples into each folder's NOTES.md (one Worker per folder)."""
+    st = [e for e in examples_status() if e["state"] in ("ready", "stale") and (not a or e["kind"] in a)]
+    if not st: print("Nothing new to learn. Add files to " + short_path(EXAMPLES) + " first."); return
+    for e in st:
+        cmd_spawn(["learn-style", f"Learn from the examples in {e['path']} and write or update {e['path']}/NOTES.md.",
+                   "--files", os.path.join(e["path"], "NOTES.md"), "--dir", e["path"]] + (["--force"] if "--force" in a else []))
+
+def cmd_usage(a):
+    """usage: spending and tokens (window, today, week, month, year), the last 14 days, and what each Worker cost."""
+    u = usage_summary()
+    if "--json" in a: print(json.dumps(u)); return
+    for k in ("window", "today", "week", "month", "year"):
+        print(f"  {k:<7} ${u['totals'][k]['cost']:>9,.2f}  {u['totals'][k]['tokens']:>12,} tokens")
+    print(f"Workers today: ${u['workers_cost']:.2f} (saved ${u['workers_saved']:.2f} vs running them on Opus)")
+
+def cmd_drop(a):
+    """drop [--note "what you want"] <file> [file...]: hand files to the Conductor. It looks, then does the job itself or
+        passes it to the cheapest Worker that can do it well."""
+    note, files, i = "", [], 0
+    while i < len(a):
+        if a[i] == "--note": note = a[i + 1] if i + 1 < len(a) else ""; i += 2
+        else: files.append(os.path.abspath(os.path.expanduser(a[i]))); i += 1
+    files = [f for f in files if os.path.exists(f)]
+    if not files: die("Drop at least one file that exists.")
+    task = ("These files were dropped on the Conductor dashboard:\n" + "\n".join(f"- {f}" for f in files) +
+            (f"\n\nNote with the drop: {note}" if note.strip() else "\n\nNo note. Infer the most useful job from the file types and contents."))
+    cwd = os.path.dirname(files[0])
+    cmd_spawn(["triage", task, "--files", ",".join(files), "--dir", cwd, "--force"])
+
+def cmd_progress(a):
+    """progress [id] "<note>": a worker posts a short progress note."""
+    w, rest = _worker_from_args(a)
+    w["progress"] = " ".join(rest)[:200]; save_worker(w)
+    log_event("progress", f"{w['id']}: {w['progress']}", w["id"], w.get("color", ""))
+    print("Noted.")
+
+def cmd_say(a):
+    """say "<what you're doing>": the Conductor's status line on the dashboard."""
+    me = my_session()
+    path = os.path.join(d("say"), me["id"] + ".json") if me and me.get("role") == "conductor" else os.path.join(d(), "conductor.json")
+    c = read_json(path, {}) or {}
+    c.update({"say": " ".join(a)[:240], "updated": time.time()})
+    write_json(path, c)
+    log_event("say", c["say"], (me or {}).get("name") or "Conductor", CONDUCTOR_COLOR)
+    print("Dashboard updated.")
+
+def cmd_budget(a):
+    """budget: usage mode (conserve / normal / burn) and how many workers it allows."""
+    b = budget()
+    if "--json" in a: print(json.dumps(b)); return
+    print(f"{b['mode'].upper()}: {b['why']}. Up to {b['cap']} live worker(s).")
+
+def cmd_playbooks(a):
+    """playbooks [--write]: print the playbook directory (--write regenerates DIRECTORY.md)."""
+    write_directory()
+    print(open(os.path.join(PLAYBOOKS, "DIRECTORY.md")).read())
+
+def lock_path(fp): return os.path.join(d("locks"), hashlib.sha1(fp.encode()).hexdigest()[:16] + ".json")
+
+def release_locks(sid):
+    if not sid: return
+    for fn in os.listdir(d("locks")):
+        p = os.path.join(STATE, "locks", fn)
+        if (read_json(p) or {}).get("session") == sid:
+            try: os.remove(p)
+            except OSError: pass
+
+def live_locks():
+    ttl = cfg()["lock_ttl_minutes"] * 60
+    out = []
+    for fn in os.listdir(d("locks")):
+        p = os.path.join(STATE, "locks", fn)
+        l = read_json(p)
+        if not l or not alive(l.get("pid")) or time.time() - l.get("t", 0) > ttl:
+            try: os.remove(p)
+            except OSError: pass
+            continue
+        out.append(l)
+    return sorted(out, key=lambda l: l.get("rank", 9))
+
+def cmd_locks(a):
+    """locks: which session holds which file."""
+    ls = live_locks()
+    if not ls: print("No files are locked."); return
+    for l in ls: print(f"  #{l['rank']} {l.get('who', '?'):<14} {short_path(l['path'])}")
+
+def cmd_unlock(a):
+    """unlock <path>|all: free a file lock by hand."""
+    if not a: die("Usage: conductor unlock <path>|all")
+    if a[0] == "all":
+        for fn in os.listdir(d("locks")): os.remove(os.path.join(STATE, "locks", fn))
+    else:
+        try: os.remove(lock_path(os.path.abspath(os.path.expanduser(a[0]))))
+        except OSError: pass
+    print("Unlocked.")
+
+def cmd_clear(a):
+    """clear: remove finished/stopped workers from the dashboard."""
+    n = 0
+    for w in workers():
+        if w.get("status") in ("done", "exited", "stopped", "failed") and not alive(w.get("pid")):
+            archive_worker(w)
+            os.remove(os.path.join(STATE, "workers", w["id"] + ".json")); n += 1
+            for p in (os.path.join(STATE, "logs", w["id"] + ".jsonl"), os.path.join(STATE, "run", w["id"] + ".prompt.md"),
+                      os.path.join(STATE, "run", w["id"] + ".sh")):
+                if os.path.exists(p): os.remove(p)
+    print(f"Cleared {n} finished worker(s).")
+
+def cmd_log(a):
+    """log [n]: the last n events (default 20)."""
+    n = int(a[0]) if a else 20
+    for e in tail_events(n):
+        print(time.strftime("%-I:%M %p", time.localtime(e["t"])), f"[{e['who'] or e['kind']}]", e["text"])
+
+def tail_events(n):
+    p = os.path.join(d(), "activity.jsonl")
+    try:
+        with open(p, "rb") as f:
+            f.seek(0, 2); size = f.tell(); f.seek(max(0, size - 200_000)); raw = f.read()
+    except OSError: return []
+    out = []
+    for line in raw.splitlines()[-n:]:
+        try: out.append(json.loads(line))
+        except Exception: pass
+    return out
+
+def cmd_json(a):
+    """json: the full picture for the dashboard app."""
+    by_sid = refresh()
+    say = read_json(os.path.join(d(), "conductor.json"), {}) or {}
+    c = live_conductor()
+    ws = workers()
+    try: shares = usage_shares(live_conductors(), ws)
+    except Exception: shares = {}
+    worker_sids = {w.get("session_id") for w in ws}
+    for w in ws:
+        s = by_sid.get(w.get("session_id") or "")
+        if s:
+            w["activity"], w["activity_at"], w["context"] = s.get("activity", ""), s.get("activity_at"), s.get("context")
+        w["model_label"] = model_label(w.get("model"))
+        w["has_result"] = os.path.exists(os.path.join(STATE, "results", w["id"] + ".md"))
+        w.update({("cost_" + k): v for k, v in worker_cost(w).items()})
+    solo = []
+    for s in sorted(by_sid.values(), key=lambda s: -s.get("activity_at", 0) if s.get("activity_at") else 0):
+        if s.get("status") == "ended" or s["id"] in worker_sids or s.get("role") in ("conductor", "judge"): continue
+        solo.append({**s, "model_label": model_label(s.get("model")), "cwd_short": short_path(s.get("cwd")), "color": SOLO_COLOR})
+    out = {
+        "now": time.time(),
+        "home": HOME,
+        "conductor_count": len(live_conductors()),
+        "conductors": [{**x, "model_label": model_label(x.get("model")), "cwd_short": short_path(x.get("cwd")),
+                        "usage_share": shares.get(x["id"]),
+                        "say": ((read_json(os.path.join(d("say"), x["id"] + ".json"), {}) or {}).get("say")
+                                or (say.get("say", "") if x is c else "")),
+                        "color": CONDUCTOR_COLOR} for x in live_conductors()],
+        "max_workers": cfg()["max_workers"], "max_conductors": cfg()["max_conductors"],
+        "conductor": ({**c, "model_label": model_label(c.get("model")), "cwd_short": short_path(c.get("cwd")),
+                       "say": say.get("say", ""), "say_at": say.get("updated"), "color": CONDUCTOR_COLOR} if c else None),
+        "workers": ws,
+        "solo": solo,
+        "locks": [{**l, "path_short": short_path(l["path"])} for l in live_locks() if l.get("rank") != 1],  # Conductors + Workers only
+        "budget": budget(),
+        "events": tail_events(40)[::-1],
+        "playbooks": [{k: p.get(k, "") for k in ("id", "role", "model", "color", "use_when")} for p in playbooks()],
+        "examples": examples_status(),
+        "examples_path": EXAMPLES,
+    }
+    print(json.dumps(out))
+
+def cmd_help(a):
+    print("conductor — run Claude Code as a Conductor with Workers.\n")
+    for name, fn in COMMANDS.items():
+        if fn.__doc__ and name != "help" and not name.startswith("_"):
+            import inspect
+            print("  " + inspect.cleandoc(fn.__doc__).replace("\n", "\n      "))
+
+COMMANDS = {"start": cmd_start, "claim": cmd_claim, "live": cmd_live, "count": cmd_count, "spawn": cmd_spawn, "list": cmd_list,
+            "kill": cmd_kill, "focus": cmd_focus, "tell": cmd_tell, "requests": cmd_requests, "yield": cmd_yield, "decline": cmd_decline, "_negotiate": cmd__negotiate, "examples": cmd_examples, "learn": cmd_learn, "usage": cmd_usage, "drop": cmd_drop, "done": cmd_done, "progress": cmd_progress, "say": cmd_say,
+            "budget": cmd_budget, "playbooks": cmd_playbooks, "locks": cmd_locks, "unlock": cmd_unlock,
+            "clear": cmd_clear, "log": cmd_log, "json": cmd_json, "help": cmd_help}
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    fn = COMMANDS.get(args[0] if args else "help")
+    if not fn: die(f"Unknown command '{args[0]}'. Try `conductor help`.")
+    fn(args[1:])
