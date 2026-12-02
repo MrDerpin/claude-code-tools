@@ -520,6 +520,33 @@ struct ConductorRow: View {
     }
 }
 
+/// Judge tab: its row (status, last ruling, its own Workers) and recent rulings.
+struct JudgeView: View {
+    @EnvironmentObject var store: Store
+    var body: some View {
+        let rulings = store.snap.events.filter { $0.who == "Judge" }
+        VStack(alignment: .leading, spacing: 16) {
+            ConductorRow(c: nil, workers: store.snap.judgeList, judge: true)
+            Text("Recent rulings").font(.title3.weight(.semibold))
+            Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    if rulings.isEmpty { Text("No rulings yet.").foregroundColor(.secondary) }
+                    ForEach(rulings) { e in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Circle().fill(judgeGold).frame(width: 7, height: 7)
+                            Text(clock.string(from: Date(timeIntervalSince1970: e.t))).font(.caption.monospacedDigit())
+                                .foregroundColor(.secondary).frame(width: 62, alignment: .leading)
+                            Text(e.text).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+            Text("The Judge is hidden from the Conductors. It settles disputes over Worker slots, routes files you drop, and can run its own Workers, which count toward the 6-Worker cap.")
+                .font(.caption).foregroundColor(.secondary)
+        }
+    }
+}
+
 struct BudgetView: View {
     let b: Budget; let live: Int
     var body: some View {
@@ -1042,10 +1069,9 @@ struct DashboardView: View {
         let s = store.snap
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Picker("", selection: $store.tab) { Text("Dashboard").tag(0); Text("Usage").tag(1); Text("Context").tag(2) }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 330).frame(maxWidth: .infinity)
-                if store.tab == 1 { UsageView() } else if store.tab == 2 { StyleView() } else {
-                ConductorRow(c: nil, workers: store.snap.judgeList, judge: true)
+                Picker("", selection: $store.tab) { Text("Judge").tag(4); Text("Dashboard").tag(0); Text("Usage").tag(1); Text("Context").tag(2) }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 420).frame(maxWidth: .infinity)
+                if store.tab == 1 { UsageView() } else if store.tab == 2 { StyleView() } else if store.tab == 4 { JudgeView() } else {
                 CapacityRow()
                 DropZone()
 
@@ -1156,6 +1182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         store.start()
         if CommandLine.arguments.contains("--usage") { store.tab = 1 }
         if CommandLine.arguments.contains("--style") { store.tab = 2; openDashboard() }
+        if CommandLine.arguments.contains("--judge") { store.tab = 4; openDashboard() }
         if CommandLine.arguments.contains("--show") || CommandLine.arguments.contains("--usage") { openDashboard() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.welcomeIfNeeded() }
     }
