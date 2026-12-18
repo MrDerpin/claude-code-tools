@@ -15,13 +15,15 @@ A plugin plugs into core through ports. Every port is optional; core reads them 
 
 Playbooks Bob uses on their own (proofread, voice-pass, model-formatting and the rest) live in core `playbooks/`; a plugin lists them in `workers` to show them.
 
-Installed now (2026-12-18, the user's call): **Studying** and **Recruiting** (work), **Morning Brief** and **AI Check** (launchers). Modeling, Writing, Equity Research and PowerPoint were scrapped: their Workers went back to core `playbooks/`, their context folders stayed, and their plugin.json files are in `~/Conductor Backups/plugin-cleanup-2026-12-18/`.
+Shipped (2026-12-18): **Writing**, **Modeling**, **Equity Research**, **PowerPoint** (work: each brings its Context folder; their Workers' playbooks are in core `playbooks/`), **Studying** and **Recruiting** (their own Desktop folders, no Context folder), **Morning Brief** and **AI Check** (launchers).
+
+**Added vs installed (2026-12-18):** a plugin folder here is *installed*; the user *adds* it on the Plugins page (Add button, or `conductor plugins add <id>`; `remove` takes it off). config.json `plugins_added` lists the added ones; a new install starts with `["ai-check"]`, and a config without the key counts every installed plugin as added. Only added plugins bring context folders, Workers and tools (`ports.added()`). Removing never deletes a folder or file.
 
 ## plugin.json keys
 - `name`, `icon` (an SF Symbol name), `section` (`professional`, `studying` or `general`), `order` within the section, `about` (one line).
 - `opens`: `app` (launch the macOS app at `app`) or `window` (a dashboard window; `view` names it: `work`, `ai-check`, `recruiting`; `data` is a script in this folder that prints JSON).
 - `buckets`: context buckets its window shows, in order (may include a core bucket or another plugin's). `workers`: playbook ids its window shows by role.
-- `learn`: `false` for plain-context buckets (Recruiting). `skills`: skill names its Workers use.
+- `learn`: `false` for plain-context buckets (Context folders that `conductor learn` never writes notes into). `skills`: skill names its Workers use.
 - `folder_config` + `folder_default`: the plugin's own folder, a config.json key with a default (Studying: `studying_folder`, `~/Desktop/Studying`; Recruiting: `recruiting_folder`, `~/Desktop/Recruiting`). The plugin opens either way; its window sets the folder up. Personal paths live in config.json, never in this folder.
 - `setup`: `terms` (Studying: `conductor plugins setup studying --system semester|quarter [--summer] [--folder P]` makes `Classes/<F26|W27|S27|Su27>`, `Classes/Archive/`, `Extracurricular/`) or `track` (Recruiting: `conductor plugins setup recruiting --track "<what you're recruiting for>" [--folder P]` saves `recruiting_track` and starts `Technical Prep Items/Technical Prep.md` from `tracker-template.md` with the areas in `tracks.json`).
 - `requires`: a file under the plugin folder or the tool folder that must exist (else the plugin shows greyed). `needs_config`: a config.json key that must point to an existing folder, else the plugin is hidden (older form of `folder_config`).

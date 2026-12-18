@@ -130,11 +130,9 @@ class Playbooks(ConductorTest):
 class Plugins(ConductorTest):
     def test_installed_plugins_are_listed_with_availability(self):
         ps = {p["id"]: p for p in self.cli_json("plugins", "--json")}
-        for pid in ("ai-check", "morning-brief", "recruiting", "studying"):
-            self.assertIn(pid, ps)
-            self.assertTrue(ps[pid]["installed"])
-        for pid in ("modeling", "writing", "equity-research", "powerpoint"):   # scrapped 2026-12-18: gone, not even greyed
-            self.assertNotIn(pid, ps)
+        for pid in ("ai-check", "morning-brief", "recruiting", "studying", "modeling", "writing", "equity-research", "powerpoint"):
+            self.assertIn(pid, ps)   # the four work plugins came back 2026-12-18 as plugins you add
+            self.assertTrue(ps[pid]["installed"]); self.assertTrue(ps[pid]["added"])   # no plugins_added key: all added
         self.assertEqual(ps["studying"]["worker_roles"], ["Study Coach"])
         self.assertTrue(ps["ai-check"]["available"])
 
@@ -321,10 +319,10 @@ class RecruitingDrill(ConductorTest):
         self.assertIn("plugins setup recruiting", r.stderr)
         self.assertEqual(self.calls("osascript"), [])
 
-    def test_recruiting_is_a_context_bucket_and_the_plugin_uses_it(self):
+    def test_recruiting_uses_its_own_folder_not_a_context_bucket(self):
         st = {e["kind"]: e for e in self.cli_json("examples", "--json")}
-        self.assertIn("recruiting", st)
-        self.assertFalse(st["recruiting"]["learn"])
+        self.assertNotIn("recruiting", st)   # 2026-12-18: Recruiting keeps its own Desktop folder
         ps = {p["id"]: p for p in self.cli_json("plugins", "--json")}
-        self.assertEqual(ps["recruiting"]["buckets"], ["recruiting"])
+        self.assertNotIn("buckets", ps["recruiting"])
+        self.assertEqual(ps["recruiting"]["folder_config"], "recruiting_folder")
         self.assertIn("socratic-tutor", ps["recruiting"]["skills"])

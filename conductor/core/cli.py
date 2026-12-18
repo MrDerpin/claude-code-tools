@@ -479,9 +479,9 @@ def cmd_playbooks(a):
 def cmd_tools(a):
     """tools [--json]: the scripts in tools/ and in each plugin's tools/ that do mechanical jobs (proofing, dash fixes,
         Word and deck checks, PDF lookup, topic indexes, quotes) without a model. Run one before doing that job by hand."""
-    from .ports import core_tools, installed, tools as plugin_tools
+    from .ports import added, core_tools, tools as plugin_tools
     rows = [{"plugin": "", "path": p, "usage": u} for p, u in core_tools()]
-    rows += [{"plugin": m["id"], "path": p, "usage": u} for m in installed() for p, u in plugin_tools(m["id"])]
+    rows += [{"plugin": m["id"], "path": p, "usage": u} for m in added() for p, u in plugin_tools(m["id"])]
     if "--json" in a: print(json.dumps(rows, indent=1)); return
     if not rows: print("No tools yet."); return
     for r in rows:
@@ -684,9 +684,12 @@ def cmd_history(a):
 
 
 def cmd_plugins(a):
-    """plugins [--json] [--data <id>] | plugins setup studying --system semester|quarter [--summer] [--folder P] |
+    """plugins [--json] [--data <id>] | plugins add|remove <id> | plugins setup studying --system semester|quarter [--summer] [--folder P] |
     plugins setup recruiting --track "<what you're recruiting for>" [--folder P]: list installed dashboard plugins, print one
-    window plugin's data (read-only), or set up Studying's folder and terms or Recruiting's track."""
+    window plugin's data (read-only), add or remove a plugin (its folders always stay), or set up Studying's folder and terms
+        or Recruiting's track."""
+    if a[:1] == ["add"]: return plugin_add(a[1:])
+    if a[:1] == ["remove"]: return plugin_remove(a[1:])
     if a[:2] == ["setup", "studying"]: return plugin_setup_terms(a[2:])
     if a[:2] == ["setup", "recruiting"]: return plugin_setup_recruiting(a[2:])
     if "--data" in a:
@@ -706,7 +709,9 @@ def cmd_plugins(a):
         print(r.stdout.strip() or json.dumps({"ok": False, "error": (r.stderr.strip().splitlines() or ["The plugin's script failed."])[-1], **extra})); return
     ps = plugin_list()
     if "--json" in a: print(json.dumps(ps)); return
-    for m in ps: print(f"  {m.get('section', ''):<13} {m['name']:<16} {'ready' if m['available'] else m['why']}")
+    for m in ps:
+        state = ("ready" if m["available"] else m["why"]) if m.get("added", True) else f"not added (conductor plugins add {m['id']})"
+        print(f"  {m.get('section', ''):<13} {m['name']:<16} {state}")
 
 
 def cmd_guide(a):

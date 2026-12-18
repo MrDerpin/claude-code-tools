@@ -15,7 +15,7 @@ import UserNotifications
 
 struct PluginInfo: Identifiable {
     let id, name, icon, opens, app, view, about, section, why: String
-    let available, installed: Bool
+    let available, installed, added: Bool        // added: on the user's list (Plugins page > Add), 2026-12-18
     let buckets, workerRoles: [String]           // work plugins: their context buckets and Workers
     let termSystem: String; let summer: Bool      // Studying: semester or quarter ("" until set up)
     let folder: String; let folderReady: Bool     // a plugin's own folder (Studying: ~/Desktop/Studying), 2026-12-18
@@ -27,6 +27,7 @@ struct PluginInfo: Identifiable {
         opens = j.s("opens"); app = j.s("app"); view = j.s("view"); about = j.s("about")
         section = j.s("section").isEmpty ? "general" : j.s("section"); why = j.s("why")
         available = (j["available"] as? Bool) ?? false; installed = (j["installed"] as? Bool) ?? true
+        added = (j["added"] as? Bool) ?? true
     }
 }
 
@@ -167,8 +168,9 @@ struct WorkPluginView: View {
     }
 }
 
-/// Plugins page (2026-12-03, t32): opens like Settings, a scrollable list grouped by section. Installed plugins have
-/// an Open button (each opens in its own window); known but not installed ones are listed greyed with the reason.
+/// Plugins page (2026-12-03, t32): opens like Settings, a scrollable list grouped by section. Added plugins have an Open
+/// button (each opens in its own window) and Remove in the ••• menu; ones not added yet have Add, which makes their folder
+/// in the Context folder (2026-12-18). Known but not installed ones are listed greyed with the reason.
 let pluginSections = [("general", "General"), ("professional", "Work"), ("studying", "Studying")]   // order set by the user 2026-12-03 (t36)
 
 struct PluginsView: View {
@@ -184,14 +186,18 @@ struct PluginsView: View {
                             ForEach(rows) { p in
                                 HStack(alignment: .center, spacing: 12) {
                                     Image(systemName: p.icon).font(.title2).frame(width: 30)
-                                        .foregroundColor(p.available ? .accentColor : .secondary)
+                                        .foregroundColor(p.available && p.added ? .accentColor : .secondary)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(p.name).font(.headline).foregroundColor(p.available ? .primary : .secondary)
+                                        Text(p.name).font(.headline).foregroundColor(p.available || !p.added ? .primary : .secondary)
                                         Text(p.about).font(.caption).foregroundColor(.secondary).lineLimit(2)
                                     }
                                     Spacer(minLength: 8)
-                                    if p.available {
+                                    if p.installed && !p.added {
+                                        Button("Add") { change(["plugins", "add", p.id]) }.disabled(busy)
+                                    } else if p.available {
                                         Button("Open") { dismiss(); DispatchQueue.main.async { openPlugin(p) } }
+                                        Menu { Button("Remove") { change(["plugins", "remove", p.id]) } } label: { Image(systemName: "ellipsis") }
+                                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More").disabled(busy)
                                     } else {
                                         Text(p.why.isEmpty ? "Not installed" : p.why).font(.caption).foregroundColor(.secondary)
                                             .multilineTextAlignment(.trailing).frame(maxWidth: 150, alignment: .trailing)
@@ -205,13 +211,25 @@ struct PluginsView: View {
             }
             .formStyle(.grouped)
             HStack {
-                Text("Each plugin opens in its own window. To add or change one, ask \(store.snap.devName).")
+                Text(note.isEmpty ? "Adding a plugin puts its folder in the Context folder on your Desktop. Removing one keeps your files. To build a new one, ask \(store.snap.devName)." : note)
                     .font(.caption).foregroundColor(.secondary)
                 Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }.padding([.horizontal, .bottom], 16)
         }
         .frame(width: 560, height: 600)
         .onAppear { DispatchQueue.global().async { let ps = loadPlugins(); DispatchQueue.main.async { store.plugins = ps } } }
+    }
+
+    @State private var busy = false
+    @State private var note = ""
+    /// Runs `conductor plugins add|remove <id>` off the main thread, shows its one-line answer, then reloads the list.
+    private func change(_ args: [String]) {
+        busy = true
+        DispatchQueue.global().async {
+            let r = runCLIResult(args); let ps = loadPlugins()
+            let text = (String(data: r.out, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            DispatchQueue.main.async { store.plugins = ps; busy = false; note = text.isEmpty ? r.err : text; store.refresh() }
+        }
     }
 }
 

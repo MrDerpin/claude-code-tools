@@ -20,7 +20,7 @@ Tools that make Claude Code more useful on a Mac. Each one is self-contained, an
 - **Ladder:** Bob and Steve #0 > your own sessions #1 > Workers #2+. A hook stops a lower-ranked session from editing a file a higher-ranked one is working on.
 - **Budget:** CONSERVE / NORMAL / BURN modes from your real 5-hour usage window cap how many Workers can run.
 - **Your style:** add samples of your own writing and documents on the Context tab, and Workers format and edit like you do.
-- **Plugins** plug in through ports (playbooks, context, tools, skills); deleting a plugin folder never breaks the app. See [conductor/plugins/README.md](conductor/plugins/README.md).
+- **Plugins:** click **Add** on the Plugins page. Writing, Modeling, Equity Research and PowerPoint each add a folder to the **Context** folder on your Desktop (install makes it with just You); Studying and Recruiting get their own Desktop folders. Removing one keeps your files. Plugins plug in through ports (playbooks, context, tools, skills); see [conductor/plugins/README.md](conductor/plugins/README.md).
 
 Needs macOS 13+, Claude Code, python3, and the Xcode command line tools. Usage budgeting and the monthly usage alerts read the status line file that [Claude Usage](toolkit/Claude%20Usage.md) writes; The installer doesn't set that up, so install Claude Usage too (without it, the dashboard runs in NORMAL mode and shows no usage alerts). The installer backs up `~/.claude/settings.json` and `~/.zshrc` before touching them.
 

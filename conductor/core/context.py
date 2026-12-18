@@ -9,8 +9,11 @@ from .ports import buckets as plugin_buckets
 # Core buckets: one folder each in context-template/ (its README gives the title and "Use for" line). They're learn
 # buckets (a NOTES.md from `conductor learn`) except those in CORE_KINDS marked False: plain context, hand-written files and
 # memory pointers that conductor never writes into beyond a README. Other buckets come from a plugin's context port
-# (core/ports.py), with "learn": false in its plugin.json for plain context (recruiting). Studying has its own folder
-# outside context/ since 2026-12-18 (studying_folder in config.json).
+# (core/ports.py), with "learn": false in its plugin.json for plain context, and only for plugins the user added
+# (2026-12-18: a new install has just you/; Writing, Modeling, Equity Research and PowerPoint bring theirs when added).
+# Studying and Recruiting have their own Desktop folders instead (studying_folder, recruiting_folder in config.json).
+# The folder shows on the Desktop as Context, a link install.sh makes to this one (macOS asks apps for permission to
+# read the real Desktop, and a rebuilt app would be asked again).
 CORE_KINDS = {
     "you": ("You", "Your preferences, background and memory: what the main agent and every Worker should know about you.", False),
 }
@@ -105,8 +108,8 @@ def ensure_examples(kinds=None):
     top = os.path.join(EXAMPLES, "README.md")
     if not os.path.exists(top):
         with open(top, "w") as f:
-            f.write("# Your context\n\nOne folder per kind of work (writing, modeling, equity research, PowerPoint, recruiting), plus "
-                    "you/ for your preferences and memory. Drop 2–3 examples of your own work into a folder, then click Learn "
+            f.write("# Your context\n\nyou/ holds your preferences and memory. Each plugin you add (Writing, Modeling, Equity Research, "
+                    "PowerPoint) brings its own folder here. Drop 2–3 examples of your own work into a folder, then click Learn "
                     "(or run `conductor learn`). A Worker writes a short NOTES.md of rules there; other Workers read only those notes.\n\n"
                     "Add a section by creating a new folder here, or by dropping files with a new description in the dashboard.\n")
     for k in _bucket_dirs(kinds):

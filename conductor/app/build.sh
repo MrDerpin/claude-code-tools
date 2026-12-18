@@ -45,7 +45,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 codesign --force -s - "$APP" >/dev/null 2>&1 || true
-pkill -x Conductor 2>/dev/null || true; pkill -x "Claude Dashboard" 2>/dev/null || true
+pkill -x "Claude Dashboard" 2>/dev/null || true
 sleep 1
 open "$APP"
 echo "Built and started: $APP"

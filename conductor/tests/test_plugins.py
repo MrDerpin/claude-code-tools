@@ -111,13 +111,65 @@ class ContextPort(PluginTest):
 
     def test_real_buckets_come_from_their_plugins(self):
         st = {e["kind"]: e for e in self.cli_json("examples", "--json")}
-        self.assertEqual(list(st), ["you", "writing", "modeling", "equity-research", "powerpoint", "recruiting"])
+        self.assertEqual(list(st), ["you", "modeling", "writing", "equity-research", "powerpoint"])
         for k in st: self.assertFalse(st[k]["custom"], k)
         self.assertEqual(st["modeling"]["title"], "Modeling")
         self.assertTrue(st["modeling"]["learn"])
-        self.assertFalse(st["recruiting"]["learn"])
         self.assertFalse(st["you"]["learn"])
 
+
+
+class AddedPlugins(PluginTest):
+    """2026-12-18: a new install has only context/you; each plugin the user adds brings its folder. Removing a plugin
+    keeps its folder and files. A config without plugins_added (older setups) counts every plugin as added."""
+    def fresh(self):
+        self.config["plugins_added"] = ["ai-check"]; self.write_config()
+        return {e["kind"] for e in self.cli_json("examples", "--json")}
+
+    def test_new_install_has_only_you(self):
+        self.assertEqual(self.fresh(), {"you"})
+        ps = {p["id"]: p for p in self.cli_json("plugins", "--json")}
+        self.assertTrue(ps["ai-check"]["added"]); self.assertFalse(ps["writing"]["added"]); self.assertFalse(ps["studying"]["added"])
+        self.assertFalse(os.path.exists(os.path.join(self.home, "context", "writing")))
+
+    def test_adding_a_plugin_makes_its_folder_from_its_template(self):
+        self.fresh()
+        out = self.cli("plugins", "add", "writing").stdout
+        self.assertIn("Added Writing", out); self.assertIn("writing", out)
+        readme = open(os.path.join(self.home, "context", "writing", "README.md")).read()
+        self.assertEqual(readme, open(os.path.join(self.home, "plugins", "writing", "context-template", "writing", "README.md")).read())
+        self.assertIn("writing", json.load(open(os.path.join(self.home, "config.json")))["plugins_added"])
+
+    def test_equity_research_alone_gets_modelings_readme(self):
+        self.fresh(); self.cli("plugins", "add", "equity-research")
+        st = {e["kind"]: e for e in self.cli_json("examples", "--json")}
+        self.assertEqual(set(st), {"you", "equity-research", "modeling"})
+        self.assertEqual(st["modeling"]["title"], "Modeling")
+
+    def test_plugin_workers_only_when_added(self):
+        self.fresh()
+        ids = lambda: {p["id"] for p in self.cli_json("json")["playbooks"]}
+        self.assertNotIn("study", ids())
+        self.cli("plugins", "add", "studying")
+        self.assertIn("study", ids())
+
+    def test_removing_keeps_the_folder_and_files(self):
+        self.fresh(); self.cli("plugins", "add", "writing")
+        mine = os.path.join(self.home, "context", "writing", "my essay.md"); self.put(mine, "mine")
+        self.cli("plugins", "remove", "writing")
+        self.assertTrue(os.path.isfile(mine))
+        ps = {p["id"]: p for p in self.cli_json("plugins", "--json")}
+        self.assertFalse(ps["writing"]["added"])
+        self.assertIn("writing", {e["kind"] for e in self.cli_json("examples", "--json")})   # still shown: it has your files
+
+    def test_remove_on_an_older_setup_keeps_the_others(self):
+        self.cli("plugins", "remove", "writing")
+        added = set(json.load(open(os.path.join(self.home, "config.json")))["plugins_added"])
+        self.assertNotIn("writing", added); self.assertIn("studying", added); self.assertIn("ai-check", added)
+
+    def test_unknown_plugin_is_refused(self):
+        r = self.cli("plugins", "add", "nope", check=False)
+        self.assertNotEqual(r.returncode, 0); self.assertIn("No plugin called 'nope'", r.stderr + r.stdout)
 
 class ToolsPort(PluginTest):
     def test_plugin_tools_are_listed_in_its_workers_brief(self):

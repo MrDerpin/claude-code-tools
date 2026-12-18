@@ -11,14 +11,14 @@ Or skip Terminal: on the **Agents** tab, drop files on the strip at the top (or 
 ## The tabs
 - **Agents**: what Bob, Steve and each Worker are doing. Click a status to jump to its window.
 - **Usage**: how much of your Claude plan you've used.
-- **Context**: your preferences plus samples of your own work (writing, models, decks), so Claude matches your style.
+- **Context**: your preferences plus samples of your own work, so Claude matches your style. The files live in the **Context** folder on your Desktop: You is there from the start, and each plugin you add brings its own folder.
 - **History**: every job so far. Click a row for details.
 
 Option+Left and Option+Right switch tabs.
 
 ## Make it yours
 - **Settings** (gear, top right): names, colors and notifications.
-- **Plugins** (top left): add-ons that open in their own window. **Studying** (your classes by term, with study sessions) and **Recruiting** (your pipeline plus technical interview drills for the field you pick). **AI Check** comes with it. Others, like a morning brief, show up once installed.
+- **Plugins** (top left): click **Add** on the ones you want. **Writing**, **Modeling**, **Equity Research** and **PowerPoint** each add a folder to your Context folder; drop 2–3 samples of your own work in and click Learn. **Studying** (your classes by term, with study sessions) and **Recruiting** (your pipeline plus technical interview drills for the field you pick) get their own folders on your Desktop when you open them. **AI Check** is on from the start. Removing a plugin keeps your files.
 - **Anything else, just ask Steve** (click his row), for example:
   - "Use a cheaper model for Bob."
   - "Add a plugin that shows my to-do list."

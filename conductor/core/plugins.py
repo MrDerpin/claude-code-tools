@@ -4,7 +4,7 @@ import json, os, time
 
 from .config import CONFIG_PATH, EXAMPLES, HOME, cfg, die, short_path
 from .playbooks import playbooks
-from .ports import PLUGINS, display_key, installed, plugin_file, sections
+from .ports import PLUGINS, added_ids, display_key, installed, plugin_file, sections
 from .store import write_json
 
 
@@ -32,8 +32,10 @@ def plugin_list():
                 m["available"], m["why"] = False, f"Set {need} in config.json to an existing folder."
         out.append(m)
     roles = {pb["id"]: pb.get("role", pb["id"]) for pb in playbooks()}
+    ids = added_ids()
     for m in out:
         m["installed"] = True; m.setdefault("section", "general")
+        m["added"] = ids is None or m["id"] in ids   # not added: the Plugins page shows an Add button
         if m.get("view") == "work":   # work plugins: their Workers by role name, and Studying's term setup
             m["worker_roles"] = [roles[w] for w in m.get("workers", []) if w in roles]
             if m.get("setup") == "terms": m["terms"] = cfg().get("study_terms") or {}
@@ -45,6 +47,33 @@ def plugin_list():
         if c.get("id") not in have: out.append({**c, "installed": False, "available": False, "why": "Not installed"})
     secs = sections()
     return sorted(out, key=lambda m: display_key(m, secs))
+
+
+def plugin_add(a):
+    """plugins add <id>: adds an installed plugin (what the Plugins page's Add button runs). Its context folders are made
+    in context/ (Desktop/Context) right away; a plugin with its own folder (Studying, Recruiting) asks for it when opened."""
+    from .context import ensure_examples, known_kinds
+    pid = a[0] if a else ""
+    have = [p["id"] for p in installed()]
+    if pid not in have: die(f"No plugin called '{pid}'. Plugins: {', '.join(have)}")
+    ids = added_ids()
+    if ids is not None and pid not in ids: _save_config(plugins_added=sorted(ids | {pid}))
+    before = set(os.listdir(EXAMPLES)) if os.path.isdir(EXAMPLES) else set()
+    ensure_examples(known_kinds())
+    made = sorted(set(os.listdir(EXAMPLES)) - before - {"README.md", "INDEX.md"})
+    name = next(p["manifest"].get("name", pid) for p in installed() if p["id"] == pid)
+    print(f"Added {name}." + (f" New context folder{'s' if len(made) > 1 else ''}: {', '.join(made)}." if made else ""))
+
+
+def plugin_remove(a):
+    """plugins remove <id>: takes a plugin off your list. Its context folder and files stay where they are."""
+    pid = a[0] if a else ""
+    have = [p["id"] for p in installed()]
+    if pid not in have: die(f"No plugin called '{pid}'. Plugins: {', '.join(have)}")
+    ids = added_ids()
+    ids = set(have) if ids is None else ids
+    if pid in ids: _save_config(plugins_added=sorted(ids - {pid}))
+    print(f"Removed {pid} from your plugins. Its folders and files were left as they are.")
 
 
 def plugin_folder(m):

@@ -14,7 +14,7 @@ same lister, so a plugin's scripts and core's look the same in a Worker's brief 
 """
 import ast, json, os
 
-from .config import HOME
+from .config import HOME, cfg
 
 PLUGINS = os.path.join(HOME, "plugins")
 
@@ -30,6 +30,20 @@ def installed():
         if isinstance(m, dict) and not pid.startswith((".", "_")): out.append({"id": pid, "dir": root, "manifest": m})
     secs = sections()
     return sorted(out, key=lambda p: display_key(p["manifest"], secs))
+
+
+def added_ids():
+    """The plugins the user added (config.json "plugins_added"), or None when the key is missing: then every installed
+    plugin counts as added (setups from before 2026-12-18). A new install starts with ["ai-check"]."""
+    v = cfg().get("plugins_added")
+    return {x for x in v if isinstance(x, str)} if isinstance(v, list) else None
+
+
+def added():
+    """The installed plugins the user added (Plugins page > Add, or `conductor plugins add <id>`). Only these bring
+    context folders, Workers and tools; the rest are listed on the Plugins page with an Add button."""
+    ids = added_ids()
+    return [p for p in installed() if ids is None or p["id"] in ids]
 
 
 def sections():
@@ -54,23 +68,29 @@ def plugin_file(pid, name):
 # ---- workers port ----
 def playbook_dirs():
     """[(plugin id, its playbooks/ folder)] for plugins that bring Worker playbooks."""
-    return [(p["id"], os.path.join(p["dir"], "playbooks")) for p in installed() if os.path.isdir(os.path.join(p["dir"], "playbooks"))]
+    return [(p["id"], os.path.join(p["dir"], "playbooks")) for p in added() if os.path.isdir(os.path.join(p["dir"], "playbooks"))]
 
 
 # ---- context port ----
 def buckets():
-    """Context buckets the plugins want, in display order (General plugins' last): [{bucket, plugin, template, learn}]. A bucket belongs to the
-    plugin whose context-template/ has it (its README is the template); a bucket a plugin only lists in "buckets"
-    (Equity Research also uses Modeling's) gets a plain README unless another plugin owns it."""
+    """Context buckets the added plugins want, in display order (General plugins' last): [{bucket, plugin, template, learn}].
+    A bucket's README template comes from the plugin whose context-template/ has it, added or not, so Equity Research
+    (which also lists Modeling's bucket) gets Modeling's README even when Modeling itself isn't added."""
+    owners = {}
+    for p in installed():
+        tdir = os.path.join(p["dir"], "context-template")
+        for b in sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []:
+            readme = os.path.join(tdir, b, "README.md")
+            if os.path.isfile(readme): owners.setdefault(b, readme)
     out, seen = [], {}
-    for p in sorted(installed(), key=lambda p: p["manifest"].get("section", "general") == "general"):   # work buckets first
+    for p in sorted(added(), key=lambda p: p["manifest"].get("section", "general") == "general"):   # work buckets first
         tdir = os.path.join(p["dir"], "context-template")
         own = sorted(b for b in os.listdir(tdir) if os.path.isdir(os.path.join(tdir, b)) and not b.startswith(".")) if os.path.isdir(tdir) else []
         listed = [b for b in p["manifest"].get("buckets", []) if isinstance(b, str)]
         for b in listed + [b for b in own if b not in listed]:
             if "/" in b or b.startswith(".") or not b: continue
             readme = os.path.join(tdir, b, "README.md")
-            entry = {"bucket": b, "plugin": p["id"], "template": readme if os.path.isfile(readme) else None,
+            entry = {"bucket": b, "plugin": p["id"], "template": readme if os.path.isfile(readme) else owners.get(b),
                      "learn": p["manifest"].get("learn", True) is not False}
             if b not in seen: seen[b] = len(out); out.append(entry)
             elif entry["template"] and not out[seen[b]]["template"]: out[seen[b]] = entry   # the owner wins, the place stays

@@ -1,0 +1,15 @@
+{
+  "opens": "window",
+  "view": "work",
+  "name": "Modeling",
+  "icon": "tablecells",
+  "section": "professional",
+  "order": 1,
+  "buckets": [
+    "modeling"
+  ],
+  "workers": [
+    "model-formatting"
+  ],
+  "about": "Excel models in your house style. Drop 1–2 of your own models into its context and click Learn. Works with Equity Research."
+}

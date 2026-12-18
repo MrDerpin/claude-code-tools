@@ -7,14 +7,10 @@
   "data": "pipeline.py",
   "about": "Your recruiting pipeline and technical prep. The pipeline is read-only, built from Applications.md and Networking/Outreach Log.md in your recruiting folder. Technical drills run on the socratic-tutor skill, tailored to what you're recruiting for, using the question banks in Technical Prep Items/.",
   "section": "general",
-  "buckets": [
-    "recruiting"
-  ],
   "skills": [
     "socratic-tutor",
     "interview-coach"
   ],
-  "learn": false,
   "folder_config": "recruiting_folder",
   "folder_default": "~/Desktop/Recruiting",
   "setup": "track"

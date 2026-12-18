@@ -15,7 +15,11 @@ chmod +x "$HERE/bin/conductor"
 mkdir -p "$HOME/.local/bin" "$HERE/state"
 ln -sf "$HERE/bin/conductor" "$HOME/.local/bin/conductor"
 [ -f "$HERE/config.json" ] || cp "$HERE/config.example.json" "$HERE/config.json"
-"$HERE/bin/conductor" examples >/dev/null   # creates context/ (you, writing, modeling, equity-research, powerpoint, studying) and moves an old examples/ folder in
+"$HERE/bin/conductor" examples >/dev/null   # creates context/ with you/; each plugin you add on the Plugins page brings its folder
+# The context folder shows on the Desktop as "Context": a link, so the app never needs macOS's Desktop permission.
+if [ ! -e "$HOME/Desktop/Context" ] && [ ! -L "$HOME/Desktop/Context" ]; then
+  ln -s "$HERE/context" "$HOME/Desktop/Context" && echo "Your Context folder is on the Desktop."
+fi
 
 # Register the hook for every Claude Code session (idempotent; keeps your other hooks).
 SETTINGS="$HOME/.claude/settings.json"
@@ -73,9 +77,10 @@ PLIST
 fi
 bash "$HERE/app/build.sh" "$APP_DIR"
 echo
-echo "Done. Look for ○ in the menu bar (● = Conductor open, 2● = two Workers running)."
-echo "Type claude in a new terminal: every session is a Conductor (command claude = plain Claude Code)."
-echo "Add samples of your own work to $HERE/context, then choose Learn From My Examples in the menu."
+echo "Done. Look for ○ in the menu bar (● = Bob open, 2● = two Workers running)."
+echo "Type claude in a new terminal to open Bob, the lead agent (command claude = plain Claude Code)."
+echo "Add plugins (Writing, Modeling, PowerPoint, Studying, Recruiting...) on the dashboard's Plugins page; each one adds its"
+echo "folder to the Context folder on your Desktop. Drop 2–3 samples of your own work in, then click Learn on the Context tab."
 echo "The usage budget and monthly usage alerts read the Claude Usage tool's rate_limits.json (this installer doesn't set that up:"
 echo "install Claude Usage too). Set rate_limits_path in config.json if yours lives elsewhere."
 echo "New here? Read $HERE/QUICKSTART.md (the dashboard shows it on first launch)."

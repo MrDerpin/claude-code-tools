@@ -63,7 +63,7 @@ struct Main {
                 hv.cacheDisplay(in: hv.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[pi + 1]))
             }
-            print("plugins: " + store.plugins.map { "\($0.section)/\($0.name)=\($0.available ? "open" : $0.why)" }.joined(separator: ", "))
+            print("plugins: " + store.plugins.map { "\($0.section)/\($0.name)=\(!$0.added ? "add" : $0.available ? "open" : $0.why)" }.joined(separator: ", "))
             exit(0)
         }
         if let hi = args.firstIndex(of: "--render-header"), hi + 1 < args.count {   // test: draw the dashboard's top 120 pt (tab bar, Plugins menu) with real AppKit controls

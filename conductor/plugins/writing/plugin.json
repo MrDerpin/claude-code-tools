@@ -1,0 +1,17 @@
+{
+  "opens": "window",
+  "view": "work",
+  "name": "Writing",
+  "icon": "doc.text",
+  "section": "professional",
+  "order": 2,
+  "buckets": [
+    "writing"
+  ],
+  "workers": [
+    "voice-pass",
+    "writeup-formatting",
+    "proofread"
+  ],
+  "about": "Edits in your voice, formats write-ups your way and proofreads. One Writing context covers both voice and formatting."
+}

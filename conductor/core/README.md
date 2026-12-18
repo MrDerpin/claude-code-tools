@@ -12,7 +12,7 @@ Built out in stages (design: `steve/plans/2026-12-17-backend-rebuild-design.md`)
 | `store.py` | reading/writing `state/` (atomic JSON files) and the two event feeds | config |
 | `platform_mac.py` | everything Mac-specific: Terminal windows/tabs, launch scripts, background `claude` runs | store |
 | `budget.py` | budget mode (conserve / normal / burn) and the Worker cap | config, store |
-| `ports.py` | the plugin registry: the one place core reads `plugins/<id>/` (manifest, playbooks, context templates, tools, skills); also lists core `tools/` with the same lister | config |
+| `ports.py` | the plugin registry: the one place core reads `plugins/<id>/` (manifest, playbooks, context templates, tools, skills); `installed()` = on disk, `added()` = on the user's list (`plugins_added`); also lists core `tools/` with the same lister | config |
 | `playbooks.py` | reading PLAYBOOK.md headers (core `playbooks/`, then each plugin's), writing `DIRECTORY.md` | config, ports |
 | `cost.py` | reply costs from session transcripts (cached) | config, store |
 | `registry.py` | sessions and Workers on record, `refresh()` (dead processes, archiving, old-file pruning) | config, store, cost |

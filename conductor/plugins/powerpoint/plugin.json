@@ -1,0 +1,15 @@
+{
+  "opens": "window",
+  "view": "work",
+  "name": "PowerPoint",
+  "icon": "rectangle.on.rectangle",
+  "section": "professional",
+  "order": 4,
+  "buckets": [
+    "powerpoint"
+  ],
+  "workers": [
+    "deck-polish"
+  ],
+  "about": "Polishes slide decks to match yours: fonts, palette, alignment, clean charts, no overflow. Learns from 1–2 of your decks."
+}

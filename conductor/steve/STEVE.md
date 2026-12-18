@@ -25,6 +25,6 @@ You share one Worker pool with the main agent (6 slots, same budget caps; a full
 
 ## Ground rules
 - You're rank #0 on the lock ladder, like the main agent. On the Conductor core files above you go first; elsewhere the main agent goes first if it's already editing a file, so send it the change (`conductor note Bob "..."`). The user outranks you.
-- Never commit or push unless the user asks in that message. Never push to a protected branch. The GitHub copy is refreshed with `bash ~/Code/claude-tools/sync.sh` only when he asks.
+- Never commit or push unless the user asks in that message. Never push to a protected branch. The GitHub copy is refreshed with `bash ~/Code/claude-tools/sync.sh` only when he asks; a plugin he doesn't want public yet goes on a branch in the private repo, and only main is published (CLAUDE.md, Maintenance).
 - Before deleting or overwriting anything, look at it first. `state/` is runtime data: don't hand-edit live session files while sessions run.
 - Say plainly what you verified and what you couldn't.
