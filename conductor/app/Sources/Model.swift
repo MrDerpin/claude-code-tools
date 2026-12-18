@@ -108,8 +108,16 @@ struct AppSettings {
     var roles: [(id: String, role: String, color: String)] = []
     var notif: [String: Bool] = ["enabled": true, "finished": true, "needs_you": true, "usage": true]
     var warnings: [String] = []
+    var mainModel = "", devModel = ""                       // model ids from Settings (2026-12-18)
+    var mainModelLabel = "", devModelLabel = ""             // "Opus 5.5"
+    var modelChoices: [(id: String, label: String, usable: Bool)] = []   // only models this login can use (core/models.py)
+    var modelsChecked: Double = 0
     init() {}
     init(_ j: J) {
+        let m = j["models"] as? J ?? [:]
+        mainModel = m.s("main"); devModel = m.s("dev"); mainModelLabel = m.s("main_label"); devModelLabel = m.s("dev_label")
+        modelChoices = ((j["model_choices"] as? [J]) ?? []).map { (id: $0.s("id"), label: $0.s("label"), usable: ($0["usable"] as? Bool) ?? true) }
+        modelsChecked = j.d("models_checked") ?? 0
         if !j.s("main_name").isEmpty { mainName = j.s("main_name") }
         if !j.s("dev_name").isEmpty { devName = j.s("dev_name") }
         for (k, v) in (j["colors"] as? [String: String]) ?? [:] { colors[k] = v }

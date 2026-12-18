@@ -95,6 +95,27 @@ class Settings(ConductorTest):
         self.assertNotIn("conductor_names", self.settings())
         self.assertNotIn("judge_name", self.settings())
 
+    def test_models_are_listed_and_saved_for_next_open(self):
+        st = self.settings()
+        self.assertEqual(st["models"]["main_label"], "Opus 5.5")   # model and version, never a bare "Opus"
+        self.assertEqual(st["models"]["dev"], st["models"]["main"])   # Steve follows Bob until set
+        labels = [m["label"] for m in st["model_choices"]]
+        self.assertIn("Sonnet 5.5", labels); self.assertIn("Haiku 5.5", labels)
+        self.cli("settings", "set", "model.main", "Sonnet 5.5")
+        self.cli("settings", "set", "model.dev", "haiku")
+        st = self.settings()
+        self.assertEqual(st["models"]["main"], "claude-sonnet-5-5"); self.assertEqual(st["models"]["dev_label"], "Haiku 5.5")
+        self.assertEqual(self.cli_json("json")["settings"]["models"]["main_label"], "Sonnet 5.5")
+        r = self.cli("settings", "set", "model.main", "gpt-4", check=False)
+        self.assertNotEqual(r.returncode, 0); self.assertIn("Unknown model", r.stderr + r.stdout)
+
+    def test_bob_and_steve_open_on_their_models(self):
+        self.cli("settings", "set", "model.main", "sonnet"); self.cli("settings", "set", "model.dev", "haiku")
+        self.cli("start")
+        self.assertIn("--model claude-sonnet-5-5", self.text(self.path("run", "main.sh")))
+        self.cli("dev")
+        self.assertIn("--model claude-haiku-5-5", self.text(self.path("run", "dev.sh")))
+
     def test_old_names_are_refused(self):
         for key in ("conductor_names", "judge_name"):
             self.assertNotEqual(self.cli("settings", "set", key, "X", check=False).returncode, 0)

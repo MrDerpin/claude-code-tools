@@ -58,6 +58,8 @@ PYEOF
   echo "Updated the claude wrapper in $SHELL_RC (open a new terminal to use it)."
 fi
 
+echo "Checking which Claude models your plan includes (a one-word request to each)..."
+"$HERE/bin/conductor" models --refresh | sed -n '2,3p' || true
 "$HERE/bin/conductor" playbooks --write >/dev/null
 APP_DIR="${CONDUCTOR_APP_DIR:-/Applications/Claude Apps}"
 

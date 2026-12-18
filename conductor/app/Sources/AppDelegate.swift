@@ -22,6 +22,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu(); menu.delegate = self; item.menu = menu
         notifier = Notifier(store: store) { [weak self] in self?.store.tab = 1; self?.openDashboard() }
+        // Which models this Claude login can use, for the model dropdowns: checked again when over a week old (2026-12-18).
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            _ = runCLI(["models", "--if-stale"]); DispatchQueue.main.async { self?.store.refresh() }
+        }
         // Option+Left / Option+Right: previous / next tab, like switching sheets. Stops at the ends. Left alone while a
         // text field is being edited (search, drop note, Settings), where Option+arrow moves by word.
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in

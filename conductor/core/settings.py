@@ -1,7 +1,8 @@
 """Settings shown in the dashboard's Settings sheet (names, colors, notifications) and look-alike color warnings."""
 import re
 
-from .config import DEFAULT_COLORS, DEFAULTS, DEV_COLOR, DN, MAIN_COLOR, MN, WORKER_COLOR, cfg
+from .models import cached as models_cached, usable as usable_models
+from .config import DEFAULT_COLORS, DEFAULTS, DEV_COLOR, DN, MAIN_COLOR, MN, MODEL_CHOICES, WORKER_COLOR, cfg, dev_model, main_model, model_label
 from .playbooks import playbooks
 
 
@@ -37,5 +38,10 @@ def settings_view():
             "roles": [{"id": p["id"], "role": p.get("role", p["id"]), "color": p.get("color", ""), "default": p.get("default_color", "")}
                       for p in playbooks()],
             "notifications": n,
+            "models": {"main": main_model(), "dev": dev_model(), "main_label": model_label(main_model()), "dev_label": model_label(dev_model())},
+            # only models this login can use (core/models.py), plus a saved one that isn't, so the picker can show it
+            "model_choices": [{"id": m, "label": model_label(m), "usable": m in usable_models()}
+                              for m in MODEL_CHOICES if m in usable_models() or m in (main_model(), dev_model())],
+            "models_checked": models_cached().get("checked") or 0,
             "defaults": {"main_name": DEFAULTS["main_name"], "dev_name": DEFAULTS["dev_name"], "colors": DEFAULT_COLORS},
             "warnings": color_warnings()}

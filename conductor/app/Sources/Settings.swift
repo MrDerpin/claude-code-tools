@@ -45,6 +45,17 @@ struct SettingsView: View {
             }), supportsOpacity: false)
     }
 
+    @State private var modelOverride: [String: String] = [:]
+    @State private var checking = false
+    private func modelPicker(_ which: String, _ title: String, _ current: String) -> some View {
+        Picker(title, selection: Binding(
+            get: { modelOverride[which] ?? current },
+            set: { modelOverride[which] = $0; store.act(["settings", "set", "model." + which, $0]) })) {
+            ForEach(store.snap.settings.modelChoices, id: \.id) { m in Text(m.usable ? m.label : m.label + " (not on your plan)").tag(m.id) }
+            if !current.isEmpty && !store.snap.settings.modelChoices.contains(where: { $0.id == current }) { Text(current).tag(current) }
+        }
+    }
+
     var body: some View {
         let st = store.snap.settings
         VStack(spacing: 0) {
@@ -58,6 +69,19 @@ struct SettingsView: View {
                     }
                     .padding(.leading, 16)
                     .disabled(!(notifOverride["enabled"] ?? st.notif["enabled"] ?? true))
+                }
+                Section("Models") {
+                    modelPicker("main", "Main agent", st.mainModel)
+                    modelPicker("dev", "Developer", st.devModel)
+                    HStack(alignment: .top) {
+                        Text("Lists only the models your Claude plan includes" + (st.modelsChecked > 0 ? " (checked \(Date(timeIntervalSince1970: st.modelsChecked).formatted(date: .abbreviated, time: .omitted)))" : "") + ". An open session keeps its model until it closes. Workers use each playbook's own model (mostly Haiku or Sonnet).")
+                            .font(.caption).foregroundColor(.secondary)
+                        Spacer()
+                        Button(checking ? "Checking…" : "Check again") {
+                            checking = true
+                            DispatchQueue.global().async { _ = runCLI(["models", "--refresh"]); DispatchQueue.main.async { checking = false; store.refresh() } }
+                        }.disabled(checking)
+                    }
                 }
                 Section("Names") {
                     TextField("Main agent", text: $mainName)
@@ -86,7 +110,7 @@ struct SettingsView: View {
             .formStyle(.grouped)
             HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }.padding([.horizontal, .bottom], 16)
         }
-        .frame(width: 460, height: 560)
+        .frame(width: 460, height: 640)
         .onAppear { mainName = store.snap.settings.mainName; dev = store.snap.settings.devName }
     }
 

@@ -30,8 +30,8 @@ CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
 MAIN_FILE = "main.json"   # the main agent's Terminal window id, and its status line when `say` runs outside a session
 
 def _open_main(cwd, first=None, activate=True):
-    """Open the main agent (Bob, on Opus) in a new Terminal window, with `first` as its first message if given."""
-    model, name = cfg()["conductor_model"], MN()
+    """Open the main agent (Bob, on his model from Settings) in a new Terminal window, with `first` as its first message if given."""
+    model, name = main_model(), MN()
     script = launch_script("main", cwd, {"CONDUCTOR_ROLE": "main", "CONDUCTOR_RANK": 0, "CONDUCTOR_HOME": HOME, "CONDUCTOR_NAME": name},
                            ["--model", model, "-n", name, "--append-system-prompt-file", os.path.join(HOME, "CONDUCTOR.md")]
                            + ([first] if first else []), name)
@@ -41,7 +41,7 @@ def _open_main(cwd, first=None, activate=True):
     return model
 
 def cmd_start(a):
-    """start [dir]: open the main agent (Opus) in a new Terminal window, or bring it forward if it's already open."""
+    """start [dir]: open the main agent in a new Terminal window, or bring it forward if it's already open."""
     refresh()
     m = live_main()
     if m:
@@ -70,7 +70,8 @@ def cmd_claim(a):
     write_json(os.path.join(d("sessions"), s["id"] + ".json"), s)
     log_event("main", f"A session became {MN()}", MN(), MAIN_COLOR)
     print(f"You're {MN()} now. Operating manual: " + os.path.join(HOME, "CONDUCTOR.md") + " (read it if you haven't).")
-    if "opus" not in (s.get("model") or "opus"): print("Note: this session isn't on Opus. Switch with /model opus for the best results.")
+    if s.get("model") and s["model"] != main_model():
+        print(f"Note: this session is on {model_label(s['model'])}; {MN()}'s model in Settings is {model_label(main_model())}. Switch with /model if you like.")
 
 def cmd_spawn(a):
     """spawn <playbook> "<task>" [--model m] [--dir path] [--files a,b] [--terminal] [--force]: start a Worker.
@@ -380,7 +381,7 @@ def dev_prompt(text, log_text=None):
     return f"Opened {DN()} in a new Terminal window with it as his first message."
 
 def _open_dev(cwd, first=None):
-    model = cfg()["conductor_model"]
+    model = dev_model()
     script = launch_script("dev", cwd, {"CONDUCTOR_ROLE": "dev", "CONDUCTOR_RANK": 0, "CONDUCTOR_HOME": HOME, "CONDUCTOR_NAME": DN()},
                            ["--model", model, "-n", DN(), "--append-system-prompt-file", os.path.join(STEVE_DIR, "STEVE.md"),
                             "--plugin-dir", os.path.join(STEVE_DIR, "plugins")] + ([first] if first else []), DN())
@@ -411,7 +412,7 @@ def cmd_dev(a):
     cwd = os.path.abspath(os.path.expanduser(a[0])) if a else HOME
     if not os.path.isdir(cwd): die(f"No such folder: {cwd}. {DN()} wasn't opened.")
     _open_dev(cwd)
-    print(f"Opened {DN()} ({model_label(cfg()['conductor_model'])}) in {short_path(cwd)}.")
+    print(f"Opened {DN()} ({model_label(dev_model())}) in {short_path(cwd)}.")
 
 def cmd_drill(a):
     """drill [area] [--model sonnet|opus]: open a technical interview drill in a Terminal, inside the recruiting folder,
@@ -487,6 +488,20 @@ def cmd_tools(a):
     for r in rows:
         print(f"python3 \"{r['path']}\"" + (f"  [{r['plugin']} plugin]" if r["plugin"] else ""))
         print(f"    {r['usage']}")
+
+
+def cmd_models(a):
+    """models [--refresh | --if-stale] [--json]: the Claude models your Claude Code login can use, which are the ones the
+        model dropdowns list. --refresh checks again (a one-word request to each model, a fraction of a cent each);
+        --if-stale only when the last check is over a week old (the app runs that at launch)."""
+    from .models import cached, refresh, stale, usable
+    data = refresh() if "--refresh" in a or ("--if-stale" in a and stale()) else cached()
+    if "--json" in a: print(json.dumps({**data, "usable": usable()})); return
+    if data.get("error"): print(data["error"])
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(data["checked"])) if data.get("checked") else "never (run conductor models --refresh)"
+    print(f"Checked: {when}")
+    print("Can use: " + ", ".join(model_label(m) for m in usable()))
+    if data.get("unavailable"): print("Not on this login: " + ", ".join(model_label(m) for m in data["unavailable"]))
 
 
 def cmd_locks(a):
@@ -629,7 +644,8 @@ def cmd_json(a):
 
 def cmd_settings(a):
     """settings [--json] | settings set <key> <value> | settings reset colors|names|notifications: what the dashboard's
-        Settings sheet calls; saves to config.json. Keys: main_name, dev_name, color.main|worker|dev,
+        Settings sheet calls; saves to config.json. Keys: main_name, dev_name, model.main|dev (a model id, alias or label
+        like "Sonnet 5.5"; takes effect the next time that agent opens), color.main|worker|dev,
         color.role.<playbook id>, notify.enabled|finished|needs_you|usage (on/off). Open sessions keep their names
         until they close."""
     def save(fn):
@@ -652,6 +668,18 @@ def cmd_settings(a):
         other = DN() if key == "main_name" else MN()
         if val.lower() == other.lower(): die(f"{other} already has that name. Pick a different one.")
         save(lambda r: r.update({key: val[:40]}))
+    elif key in ("model.main", "model.dev"):
+        m = resolve_model(val)
+        from .models import cached as models_cached, usable
+        if m not in MODEL_CHOICES and not re.fullmatch(r"claude-[a-z0-9.\-]+", m or ""):
+            die(f"Unknown model {val}. Choices: {', '.join(model_label(x) for x in usable())}.")
+        if m in (models_cached().get("unavailable") or []):
+            die(f"Your Claude login can't use {model_label(m)} (checked with `conductor models`). Choices: {', '.join(model_label(x) for x in usable())}.")
+        save(lambda r: r.update({"conductor_model" if key == "model.main" else "dev_model": m}))
+        who = MN() if key == "model.main" else DN()
+        open_now = live_main() if key == "model.main" else live_dev()
+        print(f"{who} will use {model_label(m)}" + (f" the next time {who} opens. The open session keeps its model (/model in its window switches it)." if open_now else "."))
+        return
     elif key.startswith("color."):
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", val): die("Colors are #RRGGBB, e.g. #D97757.")
         part = key[6:]
@@ -741,7 +769,7 @@ COMMANDS = {
     # Workers
     "spawn": cmd_spawn, "list": cmd_list, "kill": cmd_kill, "tell": cmd_tell, "ask": cmd_ask, "done": cmd_done,
     "progress": cmd_progress, "clear": cmd_clear, "budget": cmd_budget, "playbooks": cmd_playbooks,
-    "tools": cmd_tools,
+    "tools": cmd_tools, "models": cmd_models,
     # files and context
     "locks": cmd_locks, "unlock": cmd_unlock, "overlap": cmd_overlap, "examples": cmd_examples, "learn": cmd_learn,
     "teach": cmd_teach, "guide": cmd_guide,

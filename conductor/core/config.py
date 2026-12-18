@@ -16,6 +16,7 @@ CONFIG_PATH = os.path.join(HOME, "config.json")
 
 DEFAULTS = {
     "conductor_model": "claude-opus-5-5",   # the main agent's model (the key kept its old name)
+    "dev_model": "",                        # Steve's model; empty = the main agent's (2026-12-18)
     "default_worker_model": "claude-sonnet-5-5",
     "rate_limits_path": "~/Claude Usage/state/rate_limits.json",
     "caps": {"conserve": 1, "normal": 2, "burn": 3},   # public defaults; config.json overrides
@@ -75,7 +76,15 @@ def model_label(m):
 
 def resolve_model(m):
     aliases = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5", "fable": "claude-fable-5-2"}
-    return aliases.get((m or "").lower(), m)
+    aliases.update({model_label(x).lower(): x for x in MODEL_CHOICES})   # "Opus 5.5" works too
+    return aliases.get((m or "").strip().lower(), m)
+
+# The models the dashboard's dropdowns offer (2026-12-18: people have different Claude plans). One list, newest first
+# within each family; add a new model here and every dropdown shows it.
+MODEL_CHOICES = ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+
+def main_model(): return resolve_model(cfg()["conductor_model"])
+def dev_model(): return resolve_model(cfg().get("dev_model") or cfg()["conductor_model"])
 
 def short_path(p):
     h = os.path.expanduser("~")

@@ -74,3 +74,31 @@ func money(_ v: Double) -> String { v >= 100 ? String(format: "$%.0f", v) : v >=
 func tokens(_ n: Int) -> String { n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1e6) : n >= 1000 ? "\(n / 1000)K" : "\(n)" }
 
 func openExamples(_ path: String) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+
+/// The model dropdown on Bob's and Steve's rows (2026-12-18: people have different Claude plans). Shows the live model
+/// when the agent is open, else the one in Settings; picking one saves it for the next time that agent opens.
+struct ModelMenu: View {
+    @EnvironmentObject var store: Store
+    let which: String    // "main" or "dev"
+    let live: String?    // the open session's model label, nil when closed
+    var body: some View {
+        let st = store.snap.settings
+        let current = which == "main" ? st.mainModel : st.devModel
+        let saved = which == "main" ? st.mainModelLabel : st.devModelLabel
+        let name = which == "main" ? store.snap.mainName : store.snap.devName
+        Menu {
+            Section("Model for the next time \(name) opens") {
+                ForEach(st.modelChoices, id: \.id) { m in
+                    Button { store.act(["settings", "set", "model." + which, m.id]) } label: {
+                        let text = m.usable ? m.label : m.label + " (not on your plan)"
+                        if m.id == current { Label(text, systemImage: "checkmark") } else { Text(text) }
+                    }.disabled(!m.usable)
+                }
+            }
+        } label: { Text(live ?? (saved.isEmpty ? "Model" : saved)).font(.caption) }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help(live.map { l in "Running on \(l)" + (l == saved || saved.isEmpty ? "" : "; next time: \(saved)") + ". Click to pick the model for next time." }
+              ?? "Click to pick \(name)'s model.")
+    }
+}
+

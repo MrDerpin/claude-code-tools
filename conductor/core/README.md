@@ -19,7 +19,8 @@ Built out in stages (design: `steve/plans/2026-12-17-backend-rebuild-design.md`)
 | `locks.py` | file locks: listing, releasing | config, store |
 | `history.py` | History rows, `tidy()` (one readable line, no model), the overlap check | config, store, registry |
 | `usage.py` | usage totals by period, each main agent's share of the window, monthly alerts | config, store, budget, cost, registry |
-| `settings.py` | the Settings sheet's data and look-alike color warnings | config, playbooks |
+| `models.py` | which Claude models this login can use: a one-word check per model, cached in `state/models.json` | config, store |
+| `settings.py` | the Settings sheet's data (models limited to usable ones) and look-alike color warnings | config, playbooks, models |
 | `context.py` | the context folder's buckets (You + the plugins' context port), READMEs, INDEX.md, the no-model drop matcher | config, ports |
 | `plugins.py` | the Plugins page's list (availability, Workers by role) and the not-yet-installed catalog, Studying's term setup | config, store, playbooks, ports |
 | `workers.py` | starting/stopping Workers (with the core tools their playbook names and their plugin's tools and skills), passing their start/end updates to their owner | most of the above |

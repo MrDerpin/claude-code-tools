@@ -90,15 +90,24 @@ struct AgentRow: View {
                             }
                             if let c = c {
                                 Text(c.say.isEmpty ? c.activity : c.say).font(.callout).lineLimit(2)
-                                Text("\(c.model) · \(c.cwd)" + (c.share.map { " | " + String(format: "%.2f", $0) + "% usage" } ?? ""))
-                                    .font(.caption).foregroundColor(.secondary).lineLimit(1)
-                                    .help("Share of the current 5-hour session used by \(c.name) and its Workers")
+                                HStack(spacing: 2) {
+                                    if main || dev { ModelMenu(which: main ? "main" : "dev", live: c.model) }
+                                    Text(((main || dev) ? "· " : "\(c.model) · ") + c.cwd + (c.share.map { " · " + String(format: "%.0f", $0) + "% of session" } ?? ""))
+                                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                        .help("Share of the current 5-hour session used by \(c.name) and its Workers")
+                                }
                             } else if dev {
                                 Text(store.snap.devStarting ? "Opening his Terminal…" : "Developer: edits this app, fixes bugs and restructures the core code").font(.callout).lineLimit(2)
-                                Text("Opus · ~/Conductor · shares the Worker pool").font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                HStack(spacing: 2) {
+                                    ModelMenu(which: "dev", live: nil)
+                                    Text("· ~/Conductor · shares the Worker pool").font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                }
                             } else if main {
                                 Text("Lead agent: plans your jobs and hands pieces to Workers").font(.callout).lineLimit(2)
-                                Text("Opus · type claude in Terminal, or click Open").font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                HStack(spacing: 2) {
+                                    ModelMenu(which: "main", live: nil)
+                                    Text("· type claude, or click Open").font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                }
                             } else {
                                 Text("Style learning and Workers started outside a session").font(.caption).foregroundColor(.secondary)
                             }
