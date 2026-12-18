@@ -1,0 +1,3 @@
+Vendored checker code (trimmed to the files the AI Check tab runs). Fetched 2026-12-02.
+avoid-ai-writing   https://github.com/conorbronsdon/avoid-ai-writing  commit 2b12691  (package 3.41.0, MIT)  Node, no deps, no network
+ai-text-detector   https://github.com/lynote-ai/ai-text-detector      commit 756b179  (local analyzer only, MIT)  Python stdlib, no network

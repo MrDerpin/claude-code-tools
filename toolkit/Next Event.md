@@ -1,6 +1,6 @@
 # Next Event
 
-**Version: 1.0** (built 2026-12-01). One file that sets up a menu bar app showing your current or next calendar event.
+**Version: 1.0** (built 2026-12-03). One file that sets up a menu bar app showing your current or next calendar event.
 
 ## What it does (plain English)
 A small item at the top of your Mac's screen tells you what's next on your calendar: "▌Standup · in 12m", or "▌Standup · 23m left" while you're in it. The colored bar matches the event's calendar color (dotted if you haven't accepted yet). Click it for the rest of today, tomorrow and the day after, with a one-click **Join meeting** for Zoom, Google Meet, Teams and Webex links.

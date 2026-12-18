@@ -1,0 +1,10 @@
+{
+  "name": "AI Check",
+  "icon": "checkmark.seal",
+  "order": 3,
+  "opens": "window",
+  "view": "ai-check",
+  "requires": "app/checkers/run_checks.py",
+  "about": "Scores text for AI-sounding writing with local checkers, plus an optional Haiku Synthesis. Opens in its own window; drop or paste text there.",
+  "section": "general"
+}

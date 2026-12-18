@@ -1,0 +1,5 @@
+{
+  "name": "dev-workflow",
+  "description": "Steve's design, planning, debugging, test-first and verify-before-done skills. Vendored from obra/superpowers (MIT): debugging/TDD/verification at commit 22f0b46 (2026-11-03); brainstorming + writing-plans at 522986d (2026-12-11), adapted (no git, no visual companion).",
+  "version": "1.1.0"
+}

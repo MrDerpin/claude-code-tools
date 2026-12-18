@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs Conductor on a Mac: puts the `conductor` command on PATH, registers the hook in ~/.claude/settings.json
-# (after backing it up), and builds Conductor.app (menu bar item + dashboard).
+# (after backing it up), and builds Claude Dashboard.app (menu bar item + dashboard).
 # Usage: bash install.sh            (run from the folder you want Conductor to live in, e.g. ~/Conductor)
 # Needs: macOS 13+, Claude Code, python3, Xcode command line tools (swiftc).
 set -euo pipefail
@@ -15,7 +15,7 @@ chmod +x "$HERE/bin/conductor"
 mkdir -p "$HOME/.local/bin" "$HERE/state"
 ln -sf "$HERE/bin/conductor" "$HOME/.local/bin/conductor"
 [ -f "$HERE/config.json" ] || cp "$HERE/config.example.json" "$HERE/config.json"
-"$HERE/bin/conductor" examples >/dev/null   # creates examples/ (writing, formatting, models, decks) with READMEs
+"$HERE/bin/conductor" examples >/dev/null   # creates context/ (you, writing, modeling, equity-research, powerpoint, studying) and moves an old examples/ folder in
 
 # Register the hook for every Claude Code session (idempotent; keeps your other hooks).
 SETTINGS="$HOME/.claude/settings.json"
@@ -35,12 +35,23 @@ json.dump(s, open(path, "w"), indent=2)
 print("Hook registered in", path)
 EOF
 
-# Shell wrapper: plain `claude` opens the Conductor when none is running (so the Conductor is the first session).
+# Shell wrapper: plain `claude` opens the main agent when it isn't open yet. An older copy of the block is replaced.
 SHELL_RC="$HOME/.zshrc"; [ -n "${BASH_VERSION:-}" ] && [ "${SHELL##*/}" = "bash" ] && SHELL_RC="$HOME/.bashrc"
+WRAPPER="$(sed "s#__HOME__#$HERE#g" "$HERE/shell/claude-wrapper.sh")"
 if ! grep -q ">>> conductor >>>" "$SHELL_RC" 2>/dev/null; then
   cp "$SHELL_RC" "$SHELL_RC.backup-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
-  sed "s#__HOME__#$HERE#g" "$HERE/shell/claude-wrapper.sh" >> "$SHELL_RC"
+  printf '%s\n' "$WRAPPER" >> "$SHELL_RC"
   echo "Added the claude wrapper to $SHELL_RC (open a new terminal to use it)."
+elif grep -q "next-name" "$SHELL_RC"; then   # the block from before 2026-12-18 (several Controllers)
+  cp "$SHELL_RC" "$SHELL_RC.backup-$(date +%Y%m%d-%H%M%S)"
+  WRAPPER="$WRAPPER" python3 - "$SHELL_RC" <<'PYEOF'
+import os, re, sys
+p = sys.argv[1]; s = open(p).read()
+block = "\n" + os.environ["WRAPPER"].strip("\n") + "\n"
+s = re.sub(r"\n?# >>> conductor >>>.*?# <<< conductor <<<\n?", lambda m: block, s, flags=re.S)   # a function keeps backslashes as written
+open(p, "w").write(s)
+PYEOF
+  echo "Updated the claude wrapper in $SHELL_RC (open a new terminal to use it)."
 fi
 
 "$HERE/bin/conductor" playbooks --write >/dev/null
@@ -54,7 +65,7 @@ if [ -z "${CONDUCTOR_NO_LOGIN:-}" ]; then
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.claudetools.conductor</string>
-  <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>-a</string><string>$APP_DIR/Conductor.app</string></array>
+  <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>-a</string><string>$APP_DIR/Claude Dashboard.app</string></array>
   <key>RunAtLoad</key><true/>
 </dict></plist>
 PLIST
@@ -64,5 +75,7 @@ bash "$HERE/app/build.sh" "$APP_DIR"
 echo
 echo "Done. Look for ○ in the menu bar (● = Conductor open, 2● = two Workers running)."
 echo "Type claude in a new terminal: every session is a Conductor (command claude = plain Claude Code)."
-echo "Add samples of your own work to $HERE/examples, then choose Learn From My Examples in the menu."
-echo "The usage budget reads the Claude Usage tool's rate_limits.json; set rate_limits_path in config.json if yours lives elsewhere."
+echo "Add samples of your own work to $HERE/context, then choose Learn From My Examples in the menu."
+echo "The usage budget and monthly usage alerts read the Claude Usage tool's rate_limits.json (this installer doesn't set that up:"
+echo "install Claude Usage too). Set rate_limits_path in config.json if yours lives elsewhere."
+echo "New here? Read $HERE/QUICKSTART.md (the dashboard shows it on first launch)."

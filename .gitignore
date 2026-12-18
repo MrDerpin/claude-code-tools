@@ -5,3 +5,5 @@ conductor/config.json
 conductor/examples/
 sync.sh
 publish-public.sh
+mirror.sh
+mirror/

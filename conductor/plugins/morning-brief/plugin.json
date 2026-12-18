@@ -1,0 +1,9 @@
+{
+  "name": "Morning Brief",
+  "icon": "sun.max",
+  "order": 1,
+  "opens": "app",
+  "app": "/Applications/Claude Apps/Morning Brief.app",
+  "about": "Opens Morning Brief.app in its own window, with its own look. The dashboard only launches it: it never runs the brief and never touches your calendar, Reminders or notes.",
+  "section": "general"
+}

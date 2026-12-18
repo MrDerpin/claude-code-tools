@@ -1,41 +1,37 @@
 # Morning Brief
 
-**Version: 1.9** (built 2026-12-01). One file that sets up a daily AI morning brief on a Mac.
+**Version: 1.10** (built 2026-12-03). One file that sets up a daily AI morning brief on a Mac.
 
-## What it does (plain English)
-Every morning at 6:00 AM Eastern (you pick the time and the time zone), Claude reads the news on the web and writes you a brief as a markdown file. It covers your companies, your sectors, markets and macro, your calendar for the day and your to-dos. When it's done you get a Mac notification. Click it and the brief opens in VS Code (or any app you pick).
+## What it does
+- **Every morning** (7:00 AM by default): Claude reads the news and writes you a short brief. Weather, top news, the topics you care about, today's calendar and your to-dos. You get a notification. Click it to read.
+- **Every Saturday afternoon** (2:00 PM): a **Weekly Recap** of the week's most important happenings for you, plus a look at next week.
+- **On the 1st of each month** (12:00 PM): a **Monthly Recap** of last month and what's coming up.
 
-Then from 7:00 to 10:00 AM, every 30 minutes, a quicker check looks for anything big that broke after the brief was written, like a CEO change, a deal or a stock gapping on news. If it finds something, it adds an "Updates since this morning" box to the top of the brief and notifies you again. Most mornings it finds nothing, and you hear nothing.
-
-All times follow the time zone you pick, even when your Mac switches zones while you travel. It's read-only on your calendar and Reminders. The Claude that writes the brief can only search the web. It can't touch your files.
-
-**Use it for:** starting the day knowing what moved and why, without checking ten sites. Built for anyone following markets (students recruiting for finance, analysts, investors), but the profile makes it fit any field.
+It only reads your calendar and Reminders, never changes them. The Claude that writes the brief can only search the web. It can't touch your files.
 
 ## Set it up (one time)
-1. Make a folder for it, e.g. `~/Morning Brief`. **Not** inside Desktop, Documents or Downloads (macOS blocks scheduled jobs there).
-2. Put this file (`Morning Brief.md`) in that folder.
+1. Make a folder, e.g. `~/Morning Brief` (not inside Desktop, Documents or Downloads, which macOS blocks for scheduled jobs).
+2. Put this file in it.
 3. Open Claude Code in that folder and say: **"Set up Morning Brief from Morning Brief.md."**
-4. Claude will ask who you are, what you want to be briefed on, your time zone (Eastern unless you say otherwise) and when you want the brief. If you have an **About Me** file (a markdown file describing you and your preferences), give it to Claude and it fills your profile from that.
-5. Allow Calendar and Reminders access when macOS asks, and allow notifications for **Brief Notifier** when the first one appears.
+4. Answer a few questions (what you do, your city, what you follow). Allow Calendar, Reminders and notifications when macOS asks.
 
-## Things you can say after that (in Claude Code, in that folder)
-- "Morning brief": Claude reads you today's brief, updates first.
-- "Add AVGO and MRVL to my coverage." / "Add a section on job postings for summer internships."
-- "Don't flag my Tuesday class conflicts again." (Claude adds it to your standing notes.)
-- "Move the brief to 6:30 and stop the checks at 9:30."
-- "Switch my brief to Pacific time." (all times move to that zone)
-- "Run the weekly edition at 11 AM on Saturdays with no checks."
-- "Check for updates now."
-- "Update Morning Brief" after you drop a newer `Morning Brief.md` into the folder. Your profile, coverage and settings are never overwritten.
+## Make it yours
+Just tell Claude in that folder what you want. For example:
+- "Add the Celtics and local restaurant openings to my brief."
+- "Move the brief to 6:30."
+- "Make the weekly recap Sunday morning." / "Turn off the monthly recap."
+- "Add a section on job postings for nurses in Boston."
+- "Follow AAPL and the S&P 500."
+- "Check for breaking news at 9 and noon."
+- "Use Opus for a more thorough brief."
+- "Don't flag my Tuesday class conflict again."
 
-## Reading the brief
-It's plain markdown. In VS Code, press `Cmd+Shift+V` for the formatted preview. To always open `.md` files as a preview, add this to VS Code's settings.json: `"workbench.editorAssociations": {"*.md": "vscode.markdown.preview.editor"}`.
+Other things to say: "morning brief" (Claude reads you today's), "weekly recap now", "Update Morning Brief" (after you drop in a newer copy of this file; your settings are kept).
 
-## What a computer needs
-- A Mac (macOS 13 or newer) that's on (or wakes) in the morning. If it's asleep at brief time, the brief runs when it wakes. Checks that would land after 10:30 skip themselves.
-- Claude Code, signed in. Python 3 and the Swift compiler (both come with `xcode-select --install`).
-- Optional: VS Code to read the briefs. Any markdown app works.
-- On a work laptop: check your company's AI and software policy first. Many don't allow scheduled jobs or outside AI tools. Never put work-confidential information in your profile.
+## What you need
+- A Mac (macOS 13+) that's on or wakes up in the morning. If it's asleep, the brief runs when it wakes.
+- Claude Code, signed in. Python 3 and the Swift compiler (`xcode-select --install` gives both).
+- On a work laptop: check your company's AI policy first, and keep work-confidential details out of your profile.
 
 ---
 
@@ -43,14 +39,14 @@ It's plain markdown. In VS Code, press `Cmd+Shift+V` for the formatted preview. 
 **Install** (folder has `Morning Brief.md` and no `scripts/` yet):
 1. Check the folder isn't inside `~/Desktop`, `~/Documents` or `~/Downloads`. If it is, ask the user to move it first.
 2. Copy the embedded file `scripts/mb_install.py` (the first block under "Embedded files") into `scripts/mb_install.py` exactly, then run `python3 scripts/mb_install.py "Morning Brief.md"`.
-3. Fill in `config/profile.md`. Ask the user if they have an About Me file (or a similar personal-context markdown file). If they do, read it and fill each profile section from it, keeping only what the brief needs: role, goals, sectors and themes, extra sections, writing style, compliance lines. Never copy private details the brief doesn't need, like phone numbers, addresses, grades or contacts. If not, ask 4–6 short questions: role, what they follow, which companies, any extra sections, how they like it written, any compliance lines.
-4. Fill in `config/coverage.txt` (tickers + names).
-5. Time zone and times, in `config/settings.sh`. Ask which time zone they want the brief on. The default is Eastern (`TIMEZONE="America/New_York"`). You can mention the Mac's current zone (`readlink /etc/localtime`, the part after `zoneinfo/`) as an option. Save it as an IANA name (e.g. `America/Chicago`, `America/Los_Angeles`, `Europe/London`). Then confirm the brief time and check times, which are in that zone (defaults: brief 6:00, checks every 30 min from 7:00 to 10:00). Many markets readers like 5:00–6:00 AM Eastern, since news comes out early.
+3. Fill in `config/profile.md`. Ask the user if they have an About Me file (or a similar personal-context markdown file). If they do, read it and fill each profile section from it, keeping only what the brief needs: role, goals, sectors and themes, extra sections, writing style, compliance lines. Never copy private details the brief doesn't need, like phone numbers, addresses, grades or contacts. If not, ask 4–6 short questions: what they do, their city (for weather and local news), what they follow, any companies or markets, any extra sections, how they like it written.
+4. Fill in `config/coverage.txt` only if they follow companies (tickers + names). Leave it empty otherwise.
+5. Time zone and times, in `config/settings.sh`. Ask which time zone they want the brief on. The default is Eastern (`TIMEZONE="America/New_York"`). You can mention the Mac's current zone (`readlink /etc/localtime`, the part after `zoneinfo/`) as an option. Save it as an IANA name (e.g. `America/Chicago`, `America/Los_Angeles`, `Europe/London`). Then confirm the times, which are in that zone (defaults: brief 7:00, Weekly Recap Saturday 14:00, Monthly Recap the 1st at 12:00, breaking-news checks off). People who follow markets often like the brief at 5:00–6:00 and checks at 8:00 and 10:00.
 6. Run `bash scripts/install.sh`. It checks requirements, builds the readers and Brief Notifier, and schedules everything. If it reports something missing, give the user the exact command.
 7. Offer a test run: `bash scripts/run_brief.sh --force` (takes 5–60 min). Then a test notification: `bash scripts/notify.sh "Morning Brief" "Test notification" "<path to the new brief>"`.
 8. From then on, follow `CLAUDE.md` in the folder.
 
-**Update** (a newer `Morning Brief.md` is in the folder): run `python3 scripts/mb_install.py "Morning Brief.md"`, then `bash scripts/install.sh`. Your profile, coverage and settings are kept. Changed tool files are backed up to `.backup/`. If `config/settings.sh` has no `TIMEZONE` line (installs before 1.9), ask which time zone they want (Eastern is the default, their old schedule followed the Mac's clock) and add `TIMEZONE="..."` at the top before running install.sh. Tell the user what changed, using the Changelog.
+**Update** (a newer `Morning Brief.md` is in the folder): run `python3 scripts/mb_install.py "Morning Brief.md"`, then `bash scripts/install.sh`. If `config/settings.sh` has `WEEKLY_EDITION_*` lines and no `WEEKLY_RECAP_DAY` (installs before 1.10), remove the weekly edition lines and add the recap lines from the new defaults (`WEEKLY_RECAP_DAY=6`, `WEEKLY_RECAP_TIME="14:00"`, `MONTHLY_RECAP_TIME="12:00"`), asking first if they want different times. Your profile, coverage and settings are kept. Changed tool files are backed up to `.backup/`. If `config/settings.sh` has no `TIMEZONE` line (installs before 1.9), ask which time zone they want (Eastern is the default, their old schedule followed the Mac's clock) and add `TIMEZONE="..."` at the top before running install.sh. Tell the user what changed, using the Changelog.
 
 **Personalizing:** everything about the user goes in `config/profile.md` and `config/coverage.txt`. Don't put personal details into the scripts or prompts. That's what keeps this file shareable.
 
@@ -60,10 +56,11 @@ It's plain markdown. In VS Code, press `Cmd+Shift+V` for the formatted preview. 
 | `CLAUDE.md` | Rules for Claude in this folder |
 | `config/profile.md` | Who you are and what you follow (yours, never overwritten) |
 | `config/coverage.txt` | Companies covered (yours) |
-| `config/settings.sh` | Time zone, times, models, the app that opens briefs (yours) |
-| `config/brief_prompt.md`, `config/update_prompt.md` | What the brief and the follow-up checks look like |
+| `config/settings.sh` | Time zone, brief and recap times, models, the app that opens briefs (yours) |
+| `config/brief_prompt.md`, `config/recap_prompt.md`, `config/update_prompt.md` | What the brief, the recaps and the follow-up checks look like |
 | `scripts/run_brief.sh` | Writes the brief (scheduled) |
-| `scripts/check_updates.sh` | Follow-up checks (scheduled) |
+| `scripts/run_recap.sh` | Writes the Weekly and Monthly Recaps (scheduled) |
+| `scripts/check_updates.sh` | Follow-up checks (scheduled, off by default) |
 | `scripts/build_prompt.py` | Fills the prompts with your profile, calendar, reminders |
 | `scripts/cal_events.swift`, `scripts/reminders.swift` | Read-only Calendar and Reminders readers |
 | `scripts/assignments.py` | Optional `.ics` assignment feed (e.g. Canvas) |
@@ -72,6 +69,7 @@ It's plain markdown. In VS Code, press `Cmd+Shift+V` for the formatted preview. 
 | `scripts/mb_install.py` | Unpacks this file |
 
 ## Changelog
+- **1.10** (2026-12-03): Everyday defaults (weather, top news, your interests; markets optional; brief at 7 AM on Sonnet; breaking-news checks off by default). Weekly Recap (Saturday 2 PM) and Monthly Recap (the 1st, 12 PM) replace the weekly edition. Shorter guide.
 - **1.9** (2026-12-01): Time zones: brief and checks run in your chosen time zone (default Eastern) even when the Mac changes zones; setup asks for it
 - **1.8** (2026-11-24): Research Agent: CRA 2.10
 - **1.7** (2026-11-24): Research Agent: CRA 2.9
@@ -134,133 +132,136 @@ for k, label in (('new', 'added'), ('updated', 'updated (old copy in .backup/' +
 print('Next: fill in config/profile.md and config/coverage.txt, then run: bash scripts/install.sh')
 `````
 
-<!-- mb:file path="CLAUDE.md" kind="rules" sha256="cf2307e8f3a8bd1850f54b86c246d094d2f11beecc6c3064c465564c7d6ac3c0" -->
+<!-- mb:file path="CLAUDE.md" kind="rules" sha256="c0563fd5daf77563207eae2e158fab7a0ff23bdd3bbf5b56bd95ec3f90ee10eb" -->
 `````markdown
 # Morning Brief
 
-This folder writes a morning brief every day and checks for breaking news through the morning. Installed from `Morning Brief.md` (the single-file package). Rules for Claude working in this folder:
+This folder writes a morning brief every day, a Weekly Recap (default Saturday 2 PM) and a Monthly Recap (the 1st, default 12 PM), with optional breaking-news checks. Installed from `Morning Brief.md` (the single-file package). Rules for Claude working in this folder:
 
 ## When I say "morning brief"
 1. Read `Morning Brief -- <today>.md` and give me the TL;DR, then anything I ask about. If it has `## Updates since this morning` at the top, lead with those. Older briefs are in `Brief Archives/`.
 2. If today's file doesn't exist yet, run `bash scripts/run_brief.sh` (5–60 min). Check `logs/run.log` if it fails. `--force` redoes today's brief (and drops its updates).
 3. Run a follow-up check now: `bash scripts/check_updates.sh --now`.
 
+## When I ask for a recap
+Recaps are in `Recaps/` (`Weekly Recap -- <date>.md`, `Monthly Recap -- <yyyy-mm>.md`). To make one now: `bash scripts/run_recap.sh weekly` or `monthly` (add `--force` to redo).
+
 ## Changing things
 - What's covered and how it's written: `config/profile.md` (who I am, what I follow, extra sections, style, compliance lines, standing notes) and `config/coverage.txt` (tickers).
 - When I say "don't flag X again", add a dated line under Standing notes in `config/profile.md`.
-- The brief's structure: `config/brief_prompt.md`. The follow-up checks: `config/update_prompt.md`.
-- Time zone, times and models: `config/settings.sh`, then `bash scripts/install.sh` to reschedule. All times are in `TIMEZONE` (default Eastern, `America/New_York`), wherever the Mac is. For "switch to Pacific" etc., change `TIMEZONE` to the IANA name (`America/Los_Angeles`).
+- The brief's structure: `config/brief_prompt.md`. The recaps: `config/recap_prompt.md`. The follow-up checks: `config/update_prompt.md`.
+- Time zone, times (brief, recaps, checks) and models: `config/settings.sh`, then `bash scripts/install.sh` to reschedule. A recap time of "" turns it off. All times are in `TIMEZONE` (default Eastern, `America/New_York`), wherever the Mac is. For "switch to Pacific" etc., change `TIMEZONE` to the IANA name (`America/Los_Angeles`).
 - Optional assignment feed: paste a Canvas (or any) `.ics` calendar feed URL into `config/assignment_feed_url.txt`. It's a private link, so keep it local.
 
 ## Safeguards
 - Never create, edit or delete anything in my calendar, Reminders or notes as part of the brief unless I say so in that same message. Suggestions go in the brief, never actions.
 - Enforced in code: the brief's Claude runs with web search and web fetch only (no files, shell or connectors). `run_brief.sh` refuses to run if the calendar/reminder readers ever contain a write call.
 - Public sources only. Every number needs a source. No personal details in web searches.
-- The only files this writes: briefs in this folder, `Brief Archives/`, and `logs/`.
+- The only files this writes: briefs in this folder, `Brief Archives/`, `Recaps/` and `logs/`.
 `````
 
-<!-- mb:file path="config/profile.md" kind="user" sha256="c66e6ffa151c05848fcf0fd3d070c88589a626006d49d495834befdf56576a73" -->
+<!-- mb:file path="config/profile.md" kind="user" sha256="6efe6b13bc6b27cb81f05158e650d1d60b6ed5450dfd26faaa914c481b1e5972" -->
 `````markdown
 # Profile
 
-The brief reads this whole file every morning. Fill it in, or have Claude fill it from an About Me file ("Fill my profile from About Me.md"). Short bullets are best. Leave a section empty if it doesn't apply.
+The brief reads this every morning. Fill it in yourself, or tell Claude about yourself and it fills it in. Short bullets are best. Leave anything blank that doesn't apply.
 
 ## Who I am
-- Role (job, school, team):
-- What I'm working toward:
+- What I do (job, school, or just "retired", "parent of two"):
+- Where I live (city, for weather and local news):
 
 ## What I follow
-- Sectors and themes (e.g. semiconductors, AI infrastructure, optical networking):
-- Markets and macro I care about (e.g. S&P 500, Nasdaq, SOX, 10Y yield, Fed):
+- Topics and interests (e.g. tech, cooking, the Celtics, climate, my industry):
+- Markets (optional; leave blank to skip markets):
 
-## Extra sections I want in the brief (optional)
-Each bullet becomes its own section after Markets & macro. Say what to search for and how to judge what's new.
-- (example) Job postings: Summer 2028 equity research internships at banks and funds. Label each Confirmed (firm site) or Unconfirmed.
+## Extra sections I want (optional)
+Each bullet becomes its own section. Say what to look for.
+- (example) Concerts: shows announced in my city this month.
 
 ## How I like it written
-- (example) Blunt, skimmable bullets. No filler. No semicolons.
+- (example) Short and friendly. No jargon.
 
-## Compliance lines (optional)
-- (example) Never use or cite my employer's research.
+## Rules (optional)
+- (example) Never mention my employer by name.
 
 ## Standing notes
 Things already handled, or how to treat recurring items. Claude adds a dated line here when you say "don't flag X again".
 -
 `````
 
-<!-- mb:file path="config/coverage.txt" kind="user" sha256="6e72e8f73fa2d98283edcc5bca2c2232e15b0864e76421fcd08487fe89c86687" -->
+<!-- mb:file path="config/coverage.txt" kind="user" sha256="788227e08bae2c2eefe4e2e2c4585fbe69efdfe35ba01230c189fdbcc5ea95c5" -->
 `````text
-# Companies the brief covers in section 1. One per line: TICKER Company name
-# Example:
-# NVDA NVIDIA
-# ANET Arista Networks
+# Optional: companies you want news on (your employer, stocks you own). One per line: TICKER Company name
+# Leave empty to skip the companies section. Example:
+# AAPL Apple
 `````
 
-<!-- mb:file path="config/settings.sh" kind="user" sha256="0e0c0ae55442b7f71e6d765c896315668c06d3948dcc98ea3958f6b2c04f6919" -->
+<!-- mb:file path="config/settings.sh" kind="user" sha256="13de2382fffd89a42076b67f0ec0ca0672657d285528eeb451f7063b77ef9058" -->
 `````bash
 # Morning Brief settings. After changing a time or the time zone, run: bash scripts/install.sh
-TIMEZONE="America/New_York"                                   # every time below is in this zone, wherever the Mac is (IANA name, e.g.
-                                                              # America/Chicago, America/Denver, America/Los_Angeles, Europe/London). Daylight saving is automatic
-BRIEF_TIME="06:00"                                            # when the full brief runs (24h, in TIMEZONE; rounds up to the next quarter hour)
-UPDATE_TIMES="07:00 07:30 08:00 08:30 09:00 09:30 10:00"     # follow-up checks for breaking news ("" = none)
-UPDATE_WINDOW_END="10:30"                                     # a check that lands later than this (Mac was asleep) skips itself
-BRIEF_MODEL="claude-opus-5-5"                                 # model for the full brief
-UPDATE_MODEL="claude-sonnet-5-5"                              # model for the quick follow-up checks
-BRIEF_TIME_LIMIT_MIN=50                                       # hard stop for a weekday brief
-WEEKLY_EDITION_DAY=6                                          # 1=Mon ... 7=Sun. That day's brief covers the whole week ("" = off)
-WEEKLY_EDITION_TIME=""                                        # e.g. "11:00": the weekly edition runs later and skips follow-up checks ("" = same time as BRIEF_TIME)
-CALENDAR_DAYS=7                                               # calendar look-ahead
-OPEN_WITH="Visual Studio Code"                                # app that opens the brief when you click a notification (falls back to the default app)
+# Or just tell Claude in this folder what you want ("Move the brief to 6:30", "Turn off the monthly recap").
+TIMEZONE="America/New_York"            # every time below is in this zone, wherever the Mac is (IANA name, e.g. America/Chicago,
+                                       # America/Los_Angeles, Europe/London). Daylight saving is automatic
+BRIEF_TIME="07:00"                     # daily brief (24h, in TIMEZONE; rounds up to the next quarter hour)
+WEEKLY_RECAP_DAY=6                     # Weekly Recap day: 1=Mon ... 7=Sun (6 = Saturday). "" = off
+WEEKLY_RECAP_TIME="14:00"              # Weekly Recap time: a look back at the week's most important happenings
+MONTHLY_RECAP_TIME="12:00"             # Monthly Recap on the 1st of each month, looking back at last month. "" = off
+UPDATE_TIMES=""                        # optional breaking-news checks after the brief, e.g. "08:00 10:00" ("" = off)
+UPDATE_WINDOW_END="11:00"              # a check that lands later than this (Mac was asleep) skips itself
+BRIEF_MODEL="claude-sonnet-5-5"        # model for the brief and recaps (claude-opus-5-5 = more thorough, costs more)
+UPDATE_MODEL="claude-haiku-5-5"        # model for the quick breaking-news checks
+BRIEF_TIME_LIMIT_MIN=50                # hard stop for a daily brief
+CALENDAR_DAYS=7                        # calendar look-ahead for the daily brief
+OPEN_WITH=""                           # app that opens briefs from a notification ("" = your default app for .md files)
 PYTHON="python3"
-LABEL_PREFIX="com.user.morning-brief"                         # launchd job names
+LABEL_PREFIX="com.user.morning-brief"  # launchd job names
 `````
 
-<!-- mb:file path="config/brief_prompt.md" kind="config" sha256="4394c4a4a129ce5fe357ecc0bf6bfd647fc55762eb06285ae3fe02486ad67ada" -->
+<!-- mb:file path="config/brief_prompt.md" kind="config" sha256="0a2530d6f7173e1d8662c480cfebb148eb1213265ff89daa4dbe9529fc4f9db2" -->
 `````markdown
-You are writing a morning brief for {{TODAY_LONG}}. The reader's profile is below. Read it first: it says who they are, what they follow, any extra sections they want, how they like things written, and any compliance lines. They read this once, first thing in the morning. Make it skimmable: bullets, short lines, no essays, no filler.
+You are writing a morning brief for {{TODAY_LONG}}. The reader's profile is below. Read it first: it says who they are, where they live, what they follow, any extra sections they want, how they like things written, and any rules. They read this once, first thing in the morning. Make it skimmable: bullets, short lines, no essays, no filler.
 
-Use web search for every news section. Today is {{TODAY}} ({{WEEKDAY}}). Focus on the last ~24 hours (on Monday, cover since Friday's close. On Sunday, keep it short: anything since Saturday plus a look-ahead to the week).
-{{EDITION}}
+Use web search for every news section. Today is {{TODAY}} ({{WEEKDAY}}). Focus on the last ~24 hours (on Monday, since Friday. On weekends, keep it short).
 
 # Reader profile
 {{PROFILE}}
 
 # Hard rules
-- Public sources only. Follow every compliance line in the profile.
-- Every number (price move, %, $ figure, date) must come from a source you actually found today, and the cited link must be the page that states it. If you can't verify a number, leave it out. Never guess. Prefer primary sources (company releases, SEC filings, exchange data, Reuters/Bloomberg/AP/CNBC) over aggregators.
-- No links in the body. End each sourced bullet with numbered references like [1] or [2][3]. Number sources in order of first use, and reuse a number when citing the same page again.
-- Never put the reader's name, school, employer, email or any personal detail into a search query.
-- If a company has no material news, don't invent any. List it in a "No material news" line.
-- Follow the profile's writing preferences. If it has none: plain words, no semicolons, precise technical terms.
+- Public sources only. Follow every rule in the profile.
+- Every number (score, price, %, $ figure, date) must come from a source you actually found today, and the cited link must be the page that states it. If you can't verify something, leave it out. Never guess. Prefer primary sources and major outlets (AP, Reuters, BBC, NPR, official sites) over aggregators.
+- No links in the body. End each sourced bullet with numbered references like [1] or [2][3], numbered in order of first use.
+- Never put the reader's name, employer, email or any personal detail into a search query. A city for weather or local news is fine.
+- If a section has nothing worth saying, keep it to one line or skip it. Never pad.
+- Follow the profile's writing preferences. If it has none: plain, friendly words and no jargon.
 
 # Output format (markdown, these sections in this order)
 
-The first line must be `# Morning Brief — {{TODAY_LONG}}`. Then a 2–3 bullet **TL;DR**: the most important things today across all sections.
+The first line must be `# Morning Brief — {{TODAY_LONG}}`. Then a 2–3 bullet **TL;DR**: the most important things for this reader today.
 
-## 1. Coverage
+## Weather
+Today's forecast for the reader's city (high, low, rain or snow, anything unusual), in one or two lines. Skip this section if the profile has no city.
+
+## Top news
+3–5 of the biggest stories in the world and the country today, plus local news from the reader's city if there's anything notable.
+
+## Your interests
+The latest on each topic and interest in the profile, most important first. 3–8 bullets. Skip topics with nothing new.
+
+## Companies
 Companies: {{COVERAGE}}
-- One bullet per company with real news: earnings/guidance, moves of ±3% or more with the reason, M&A, product launches, customer wins, management changes, filings. Bold the ticker.
-- Flag earnings dates in the next 14 days.
-- End with: "No material news: TICK, TICK, ..."
-(If no companies are listed, skip this section.)
+One bullet per company with real news (earnings, big stock moves with the reason, deals, launches, leadership changes). Bold the ticker. Skip this section if no companies are listed.
 
-## 2. Sectors & themes
-The sectors and themes from the profile. 3–6 bullets of the biggest developments. Skip any topic with no news.
-
-## 3. Markets & macro
-- Major indexes from the profile (default: S&P 500, Nasdaq): last close and futures/premarket if available.
-- 10Y yield, dollar, oil if notable. Fed speakers, rate expectations, FOMC timing.
-- Data releases today and this week, with times.
-- Biggest general market movers and why.
+## Markets
+Only if the profile lists markets: the moves they follow, with the reason, in 2–4 bullets. Otherwise skip this section.
 
 ## Extra sections from the profile
-One `## ` section per bullet under "Extra sections I want in the brief", numbered after section 3, following its instructions. Skip this if there are none.
+One `## ` section per bullet under "Extra sections I want", following its instructions. Skip if there are none.
 
 ## Today's schedule
 From the calendar below. Today's events in time order: `- 10:30 AM–11:35 AM: Title (Location)`. Note conflicts or back-to-backs. Leave out events that are clearly someone else's (shared family calendars).
 
 ## Prep & to-dos
-3–8 bullets for the next ~5 days, most urgent first: meetings that need prep (suggest 1–2 things to read, using today's news when relevant), assignments and deadlines (with days left), reminders, travel. Follow the profile's standing notes. Don't repeat today's schedule.
+3–8 bullets for the next ~5 days, most urgent first: things to prepare for, deadlines (with days left), reminders, travel. Follow the profile's standing notes. Don't repeat today's schedule.
 
 ## Sources
 A numbered list matching the [n] references, one per line: `1. [Publisher: short headline](url)`. Every [n] in the body must appear here, and every source here must be cited.
@@ -281,6 +282,62 @@ Assignment feed (may be empty):
 
 Yesterday's brief, TL;DR only (to avoid repeating stale news):
 {{PREV_TLDR}}
+`````
+
+<!-- mb:file path="config/recap_prompt.md" kind="config" sha256="4c67886bc0453c571c52e6b7073e30cb0373e34d8ae2d70c0a43a15a07ee821d" -->
+`````markdown
+You are writing a {{KIND_NAME}} for {{PERIOD_LONG}}. Today is {{TODAY_LONG}}. The reader's profile is below. Read it first.
+
+This is a look back, not a daily brief. Pull out only the most important things that happened {{PERIOD_WORD}} that matter to this reader: the news they'd care about, their interests, any companies and markets they follow, and their own calendar. Then give a short look at what's ahead. Keep it skimmable: bullets, short lines, no filler.
+
+The daily briefs from {{PERIOD_WORD}} are at the bottom, for continuity. They are not a source to copy from. Re-check every number with web search today.
+
+# Reader profile
+{{PROFILE}}
+
+# Hard rules
+- Public sources only. Follow every rule in the profile.
+- Every number must come from a source you actually found today, and the cited link must be the page that states it. If you can't verify something, leave it out. Never guess.
+- No links in the body. End each sourced bullet with numbered references like [1] or [2][3], numbered in order of first use.
+- Never put the reader's name, employer, email or any personal detail into a search query.
+- Skip any section with nothing worth saying. Never pad.
+- Follow the profile's writing preferences. If it has none: plain, friendly words and no jargon.
+
+# Output format (markdown, these sections in this order)
+
+The first line must be `# {{TITLE}}`. Then a **TL;DR** of {{TLDR_COUNT}} bullets: the biggest things {{PERIOD_WORD}} for this reader.
+
+## The big stories
+The {{STORY_COUNT}} most important stories {{PERIOD_WORD}} in the world, the country and the reader's city, and where each one stands now.
+
+## Your interests
+What happened {{PERIOD_WORD}} in each topic and interest from the profile, most important first.
+
+## Companies and markets
+Only if the profile lists companies ({{COVERAGE}}) or markets: each one's {{PERIOD_MOVE}} move and the reason, and anything big coming up. Otherwise skip.
+
+## Your {{PERIOD_NOUN}}
+A short look back at the reader's own {{PERIOD_NOUN}} from the daily briefs and calendar: what got done, anything that slipped.
+
+## {{AHEAD_TITLE}}
+{{AHEAD_SPEC}} Use the calendar below.
+
+## Sources
+A numbered list matching the [n] references, one per line: `1. [Publisher: short headline](url)`. Every [n] in the body must appear here, and every source here must be cited.
+
+# Last line
+After Sources, output one final line in exactly this form (it becomes a Mac notification and is removed from the file):
+NOTIFY: <one sentence, under 100 characters, with the single most important thing>
+
+# Context
+Calendar (columns: date, start, end, calendar, title, location, notes):
+{{CALENDAR}}
+
+Reminders with due dates:
+{{REMINDERS}}
+
+The daily briefs from {{PERIOD_WORD}} (sources removed):
+{{BRIEFS}}
 `````
 
 <!-- mb:file path="config/update_prompt.md" kind="config" sha256="c906bae4eca7770400feddad9a79e532f9c4e77b7bb9d6b9135a458cf313a416" -->
@@ -332,30 +389,30 @@ NOTIFY: <one sentence under 100 characters with the single most important new th
 Start now with search 1. Do not output anything until you have done at least 4 searches.
 `````
 
-<!-- mb:file path="scripts/run_brief.sh" kind="script" sha256="b0bc632f210df5150a23cef4659a815199bcd72789ddb2aee54f99fc46ada66e" -->
+<!-- mb:file path="scripts/run_brief.sh" kind="script" sha256="0abc49a9c3eb106cfcf8086de8777525765e1f9b149287e721f3d46b68c0bc53" -->
 `````bash
 #!/bin/bash
 # Morning Brief: gathers the calendar, reminders and an optional assignment feed, then has Claude (headless,
 # web search only) write "Morning Brief -- YYYY-MM-DD.md" in this folder and sends a notification.
 # Older briefs move to "Brief Archives/<year>/<Mon'YY>/" first. Scheduled by launchd (scripts/install.sh).
+# The Weekly and Monthly Recaps are separate: scripts/run_recap.sh.
 # Runs at BRIEF_TIME in TIMEZONE (config/settings.sh), wherever the Mac is: launchd wakes this every 15 min with
 # --scheduled and the time gate below decides. Run by hand: bash scripts/run_brief.sh   (add --force to redo today's)
 set -uo pipefail
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH"
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$DIR/config/settings.sh"
-# Everything (dates, "today", the weekly-edition day, calendar, reminders) uses the chosen time zone.
+# Everything (dates, "today", calendar, reminders) uses the chosen time zone.
 export TZ="${TIMEZONE:-America/New_York}"
+unset CONDUCTOR_ROLE CONDUCTOR_NAME CONDUCTOR_RANK CONDUCTOR_WORKER CLAUDE_PID CLAUDECODE CLAUDE_CODE_SESSION_ID   # started from a Claude session: run as a plain headless session
 TODAY="$(date +%Y-%m-%d)"
 OUT="$DIR/Morning Brief -- $TODAY.md"
 mkdir -p "$DIR/Brief Archives" "$DIR/logs"
 
-# Scheduled wake-ups: run once per day, at the first wake-up at or after the brief time (the weekly edition's time
-# on that day, if set). Silent otherwise. If the Mac was asleep, the next wake-up runs it. One automatic attempt
+# Scheduled wake-ups: run once per day, at the first wake-up at or after the brief time. Silent otherwise. If the Mac was asleep, the next wake-up runs it. One automatic attempt
 # per day (logs/last_attempt), so a failure doesn't retry every 15 min. Run by hand to retry.
 if [[ " $* " == *" --scheduled "* ]]; then
   t="$BRIEF_TIME"
-  [ -n "${WEEKLY_EDITION_TIME:-}" ] && [ "$(date +%u)" = "${WEEKLY_EDITION_DAY:-}" ] && t="$WEEKLY_EDITION_TIME"
   [ "$((10#$(date +%H%M)))" -ge "$((10#$(echo "$t" | tr -d :)))" ] || exit 0
   [ -s "$OUT" ] && exit 0
   [ "$(cat "$DIR/logs/last_attempt" 2>/dev/null)" = "$TODAY" ] && exit 0
@@ -393,7 +450,6 @@ claude -p --model "$BRIEF_MODEL" --tools "WebSearch,WebFetch" --allowedTools "We
     < "$TMP/prompt.md" > "$TMP/brief.md" 2> "$TMP/claude.err" &
 pid=$!
 limit=$(( ${BRIEF_TIME_LIMIT_MIN:-50} * 60 ))
-[ "$(date +%u)" = "${WEEKLY_EDITION_DAY:-}" ] && limit=14400   # weekly edition: 4-hour safety net only
 ( sleep "$limit"; if ps -p "$pid" -o command= | grep -q claude; then kill "$pid"; fi ) 2>/dev/null & watchdog=$!
 wait "$pid"; status=$?
 kill "$watchdog" 2>/dev/null; wait "$watchdog" 2>/dev/null
@@ -411,7 +467,84 @@ bash "$DIR/scripts/notify.sh" "Morning Brief ready" "${note:-Your brief is ready
 echo "=== $(date) done"
 `````
 
-<!-- mb:file path="scripts/check_updates.sh" kind="script" sha256="a87d4f50a773110d3829029f925c74ce0e7e6fa31056ba2f359ac7d4082835d5" -->
+<!-- mb:file path="scripts/run_recap.sh" kind="script" sha256="c60d3136fc3b12edea86bceea557d525e86310d897479f6d5658166be7da1f30" -->
+`````bash
+#!/bin/bash
+# Weekly and Monthly Recaps: a look back at the most important things for you, written to "Recaps/".
+#   Weekly Recap:  WEEKLY_RECAP_DAY at WEEKLY_RECAP_TIME (default Saturday 2 PM), covering the 7 days ending that day.
+#   Monthly Recap: the 1st of each month at MONTHLY_RECAP_TIME (default 12 PM), covering last month.
+# Times are in TIMEZONE (config/settings.sh). launchd wakes this every 15 min with --scheduled; the gate below decides.
+# Run by hand: bash scripts/run_recap.sh weekly|monthly   (add --force to redo)
+set -uo pipefail
+export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$HOME/.local/bin:$PATH"
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+source "$DIR/config/settings.sh"
+export TZ="${TIMEZONE:-America/New_York}"
+unset CONDUCTOR_ROLE CONDUCTOR_NAME CONDUCTOR_RANK CONDUCTOR_WORKER CLAUDE_PID CLAUDECODE CLAUDE_CODE_SESSION_ID   # started from a Claude session: run as a plain headless session
+TODAY="$(date +%Y-%m-%d)"
+mkdir -p "$DIR/Recaps" "$DIR/logs"
+hhmm() { echo "$((10#$(echo "$1" | tr -d :)))"; }
+out_for() {
+  if [ "$1" = weekly ]; then echo "$DIR/Recaps/Weekly Recap -- $TODAY.md"
+  else echo "$DIR/Recaps/Monthly Recap -- $(date -v1d -v-1d +%Y-%m).md"; fi
+}
+
+if [[ " $* " == *" --scheduled "* ]]; then
+  now=$((10#$(date +%H%M))); due=()
+  [ -n "${MONTHLY_RECAP_TIME:-}" ] && [ "$(date +%d)" = "01" ] && [ "$now" -ge "$(hhmm "$MONTHLY_RECAP_TIME")" ] && due+=(monthly)
+  [ -n "${WEEKLY_RECAP_TIME:-}" ] && [ -n "${WEEKLY_RECAP_DAY:-}" ] && [ "$(date +%u)" = "$WEEKLY_RECAP_DAY" ] && \
+    [ "$now" -ge "$(hhmm "$WEEKLY_RECAP_TIME")" ] && due+=(weekly)
+  for k in "${due[@]+"${due[@]}"}"; do
+    [ -s "$(out_for "$k")" ] && continue
+    [ "$(cat "$DIR/logs/last_recap_$k" 2>/dev/null)" = "$TODAY" ] && continue   # one automatic attempt a day
+    echo "$TODAY" > "$DIR/logs/last_recap_$k"
+    bash "$0" "$k"
+  done
+  exit 0
+fi
+
+KIND="${1:-}"
+[ "$KIND" = weekly ] || [ "$KIND" = monthly ] || { echo "usage: run_recap.sh weekly|monthly [--force]"; exit 2; }
+OUT="$(out_for "$KIND")"
+NAME="Weekly Recap"; [ "$KIND" = monthly ] && NAME="Monthly Recap"
+exec >> "$DIR/logs/run.log" 2>&1
+echo "=== $(date) $KIND recap start"
+if [ -s "$OUT" ] && [[ " $* " != *" --force "* ]]; then echo "already have $OUT, skipping"; exit 0; fi
+
+# SAFEGUARD: the calendar and reminder readers must stay read-only.
+if grep -nE '\.(save|remove|commit)\(|saveCalendar|removeCalendar|saveReminder' "$DIR/scripts/cal_events.swift" "$DIR/scripts/reminders.swift"; then
+  echo "BLOCKED: a calendar/reminders reader contains a write call."; exit 3
+fi
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+days=9; [ "$KIND" = monthly ] && days=31
+"$DIR/scripts/cal_events" "$days" > "$TMP/cal.tsv" 2>/dev/null || true
+"$DIR/scripts/reminders" "$days" > "$TMP/rem.tsv" 2>/dev/null || true
+grep -q ACCESS_DENIED "$TMP/cal.tsv" && echo "(Calendar access denied)" > "$TMP/cal.tsv"
+"$PYTHON" "$DIR/scripts/build_prompt.py" recap "$DIR" "$KIND" "$TMP/cal.tsv" "$TMP/rem.tsv" > "$TMP/prompt.md"
+
+# SAFEGUARD: web search and web fetch only. No files, shell or connectors.
+cd "$TMP" || exit 1
+claude -p --model "$BRIEF_MODEL" --tools "WebSearch,WebFetch" --allowedTools "WebSearch,WebFetch" \
+    --disallowedTools "Bash,Edit,Write,NotebookEdit,Read" --strict-mcp-config \
+    < "$TMP/prompt.md" > "$TMP/recap.md" 2> "$TMP/claude.err" &
+pid=$!
+( sleep 10800; if ps -p "$pid" -o command= | grep -q claude; then kill "$pid"; fi ) 2>/dev/null & watchdog=$!   # 3-hour safety net
+wait "$pid"; status=$?
+kill "$watchdog" 2>/dev/null; wait "$watchdog" 2>/dev/null
+
+if [ "$status" -ne 0 ] || ! grep -q "^# $NAME" "$TMP/recap.md"; then
+  echo "$KIND recap failed (status $status): $(head -c 500 "$TMP/claude.err")"
+  bash "$DIR/scripts/notify.sh" "$NAME" "The $NAME failed. See logs/run.log."
+  exit 1
+fi
+note="$(grep '^NOTIFY:' "$TMP/recap.md" | tail -1 | sed 's/^NOTIFY: *//' | cut -c1-140)"
+awk -v t="^# $NAME" 'f || $0 ~ t {f=1; print}' "$TMP/recap.md" | grep -v '^NOTIFY:' > "$OUT"
+echo "wrote $OUT"
+bash "$DIR/scripts/notify.sh" "$NAME ready" "${note:-Your $NAME is ready.}" "$OUT"
+echo "=== $(date) $KIND recap done"
+`````
+
+<!-- mb:file path="scripts/check_updates.sh" kind="script" sha256="82dd71f371679715e6aa9f5e20371fb3ad625c5167e018157feb74fedb935885" -->
 `````bash
 #!/bin/bash
 # Follow-up checks after the brief (UPDATE_TIMES in config/settings.sh, in TIMEZONE, wherever the Mac is).
@@ -424,18 +557,18 @@ export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$HOME/.local/bin:$PA
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$DIR/config/settings.sh"
 export TZ="${TIMEZONE:-America/New_York}"
+unset CONDUCTOR_ROLE CONDUCTOR_NAME CONDUCTOR_RANK CONDUCTOR_WORKER CLAUDE_PID CLAUDECODE CLAUDE_CODE_SESSION_ID   # started from a Claude session: run as a plain headless session
 TODAY="$(date +%Y-%m-%d)"
 OUT="$DIR/Morning Brief -- $TODAY.md"
 STATE="$DIR/logs/last_check"
 mkdir -p "$DIR/logs"
 
 # Gate (skipped with --now): find the latest check time that has passed today. Run it once, unless it's past
-# UPDATE_WINDOW_END (the Mac was asleep) or the weekly edition runs later today. Silent otherwise.
+# UPDATE_WINDOW_END (the Mac was asleep). Silent otherwise.
 if [[ " $* " != *" --now "* ]]; then
   hm=$((10#$(date +%H%M))); end=$((10#$(echo "${UPDATE_WINDOW_END:-10:30}" | tr -d :))); due=""
   for s in ${UPDATE_TIMES:-}; do [ "$((10#$(echo "$s" | tr -d :)))" -le "$hm" ] && due="$s"; done
   [ -n "$due" ] && [ "$hm" -le "$end" ] || exit 0
-  [ -n "${WEEKLY_EDITION_TIME:-}" ] && [ "$(date +%u)" = "${WEEKLY_EDITION_DAY:-}" ] && exit 0
   [ "$(cat "$DIR/logs/last_slot" 2>/dev/null)" = "$TODAY $due" ] && exit 0
   echo "$TODAY $due" > "$DIR/logs/last_slot"
 fi
@@ -484,11 +617,12 @@ echo "added update at $stamp: $note"
 bash "$DIR/scripts/notify.sh" "Morning Brief update · $stamp" "${note:-Something new came up.}" "$OUT"
 `````
 
-<!-- mb:file path="scripts/build_prompt.py" kind="script" sha256="441e3d7a71d47d74f823bc323447b2cc3f92709614c5e2522a416010b89ed315" -->
+<!-- mb:file path="scripts/build_prompt.py" kind="script" sha256="3e6d592ed949cdd275a8151979657f477c93a85969a37238ef9099d03049adcf" -->
 `````python
 """Fills config/brief_prompt.md (or config/update_prompt.md) and prints the finished prompt.
 Usage:
   python3 build_prompt.py brief  <folder> <calendar.tsv> <reminders.tsv> <assignments.txt>
+  python3 build_prompt.py recap  <folder> <weekly|monthly> <calendar.tsv> <reminders.tsv>
   python3 build_prompt.py update <folder> <brief.md> "<last check>"
 """
 import sys, os, re, glob, datetime
@@ -524,25 +658,41 @@ if mode == 'brief':
     if earlier:
         m = re.search(r'\*\*TL;DR\*\*(.*?)(?=\n## )', read(earlier[-1]), re.S)
         prev = m.group(1).strip() if m else ''
-    edition = ''
-    wd = s.get('WEEKLY_EDITION_DAY', '')
-    if wd.isdigit() and today.isoweekday() == int(wd):
-        week = []
-        for d, p in all_briefs():
-            dd = datetime.date.fromisoformat(d)
-            if today - datetime.timedelta(days=6) <= dd < today:
-                week.append(f'===== Brief for {dd:%A %b %-d} =====\n' + read(p).split('\n## Sources')[0])
-        edition = ("\n# THIS IS THE WEEKLY EDITION\nToday's brief covers the whole week and is more holistic. Take your time.\n"
-                   "- TL;DR: 3–5 bullets on the week's biggest themes.\n- Coverage: each company's week (move, reason, what to watch next week). Group related names.\n"
-                   "- Sectors: the week's themes and how they connect. Markets: weekly moves, the data that came out, next week's calendar with dates.\n"
-                   "- Schedule: this weekend plus a short day-by-day look at next week. To-dos: next week, most urgent first.\n"
-                   "- Re-check every number with today's sources. The earlier briefs below are for continuity, not a source.\n\n"
-                   "This week's earlier briefs (sources removed):\n" + ('\n\n'.join(week) or '(none)') + '\n')
     fill = {'TODAY': today.isoformat(), 'WEEKDAY': today.strftime('%A'), 'TODAY_LONG': today.strftime('%A, %B %-d, %Y'),
-            'EDITION': edition, 'PROFILE': profile, 'COVERAGE': cov_txt, 'CALENDAR_DAYS': s.get('CALENDAR_DAYS', '7'),
+            'PROFILE': profile, 'COVERAGE': cov_txt, 'CALENDAR_DAYS': s.get('CALENDAR_DAYS', '7'),
             'CALENDAR': read(cal) or '(no events)', 'REMINDERS': read(rem) or '(none)', 'ASSIGNMENTS': read(asg) or '(none)',
             'PREV_TLDR': prev or '(no earlier brief)'}
     out = cfg('brief_prompt.md')
+elif mode == 'recap':
+    kind, cal, rem = sys.argv[3:6]
+    if kind == 'weekly':   # the 7 days ending today
+        start, end = today - datetime.timedelta(days=6), today
+        fill = {'KIND_NAME': 'Weekly Recap', 'TITLE': f"Weekly Recap — Week of {start:%b %-d}–{end:%b %-d, %Y}",
+                'PERIOD_LONG': f"the week of {start:%b %-d}–{end:%b %-d, %Y}", 'PERIOD_WORD': 'this week', 'PERIOD_NOUN': 'week',
+                'PERIOD_MOVE': 'weekly', 'TLDR_COUNT': '3–5', 'STORY_COUNT': '3–5', 'AHEAD_TITLE': 'Next week',
+                'AHEAD_SPEC': "A short day-by-day look at next week, then the 3–6 things worth preparing for, most urgent first."}
+    else:                  # the previous calendar month
+        end = today.replace(day=1) - datetime.timedelta(days=1); start = end.replace(day=1)
+        fill = {'KIND_NAME': 'Monthly Recap', 'TITLE': f"Monthly Recap — {start:%B %Y}", 'PERIOD_LONG': f"{start:%B %Y}",
+                'PERIOD_WORD': 'this month', 'PERIOD_NOUN': 'month', 'PERIOD_MOVE': 'monthly', 'TLDR_COUNT': '4–6',
+                'STORY_COUNT': '5–8', 'AHEAD_TITLE': 'The month ahead',
+                'AHEAD_SPEC': "The key dates in the next 30 days in date order, then the 3–6 things most worth preparing for."}
+    briefs = []
+    for d, p in all_briefs():
+        dd = datetime.date.fromisoformat(d)
+        if start <= dd <= end:
+            body = read(p).split('\n## Sources')[0]
+            briefs.append((dd, body))
+    # Keep the prompt a sensible size: past ~200k characters, the oldest briefs drop to their TL;DR.
+    total = sum(len(b) for _, b in briefs)
+    for i, (dd, b) in enumerate(briefs):
+        if total <= 200_000: break
+        m = re.search(r'\*\*TL;DR\*\*.*?(?=\n## )', b, re.S); short = m.group(0) if m else b[:800]
+        total -= len(b) - len(short); briefs[i] = (dd, short)
+    fill.update({'TODAY_LONG': today.strftime('%A, %B %-d, %Y'), 'PROFILE': profile, 'COVERAGE': cov_txt,
+                 'CALENDAR': read(cal) or '(no events)', 'REMINDERS': read(rem) or '(none)',
+                 'BRIEFS': '\n\n'.join(f'===== Brief for {dd:%A %b %-d} =====\n{b}' for dd, b in briefs) or '(no daily briefs found)'})
+    out = cfg('recap_prompt.md')
 else:
     brief, last = sys.argv[3], sys.argv[4]
     now = datetime.datetime.now()
@@ -812,7 +962,7 @@ app.setActivationPolicy(.accessory)
 app.run()
 `````
 
-<!-- mb:file path="scripts/install.sh" kind="script" sha256="153b864a0be1ab5a6714310d1a80281f4de587b90a29ee6259ad8e063c1bdece" -->
+<!-- mb:file path="scripts/install.sh" kind="script" sha256="dc6d898c9ee33472006d920d8ca491a0faa6f53f4455d1edddcf87d6a3162e8b" -->
 `````bash
 #!/bin/bash
 # Sets up Morning Brief on this Mac: checks requirements, compiles the calendar/reminder readers, builds
@@ -890,8 +1040,13 @@ EOF
     launchctl bootstrap "gui/$(id -u)" "$LA/$1.plist"
   }
   write_job "$LABEL_PREFIX" run_brief.sh "<string>--scheduled</string>"
-  if [ -n "${WEEKLY_EDITION_TIME:-}" ] && [ -n "${WEEKLY_EDITION_DAY:-}" ]; then ok "brief daily at $BRIEF_TIME, weekly edition at $WEEKLY_EDITION_TIME ($TIMEZONE)"
-  else ok "brief daily at $BRIEF_TIME ($TIMEZONE)"; fi
+  ok "brief daily at $BRIEF_TIME ($TIMEZONE)"
+  if [ -n "${WEEKLY_RECAP_TIME:-}${MONTHLY_RECAP_TIME:-}" ]; then
+    write_job "$LABEL_PREFIX-recaps" run_recap.sh "<string>--scheduled</string>"
+    days=(x Monday Tuesday Wednesday Thursday Friday Saturday Sunday)
+    [ -n "${WEEKLY_RECAP_TIME:-}" ] && [ -n "${WEEKLY_RECAP_DAY:-}" ] && ok "Weekly Recap ${days[$WEEKLY_RECAP_DAY]}s at $WEEKLY_RECAP_TIME"
+    [ -n "${MONTHLY_RECAP_TIME:-}" ] && ok "Monthly Recap on the 1st at $MONTHLY_RECAP_TIME"
+  else launchctl bootout "gui/$(id -u)/$LABEL_PREFIX-recaps" 2>/dev/null || true; rm -f "$LA/$LABEL_PREFIX-recaps.plist"; ok "recaps off"; fi
   if [ -n "$UPDATE_TIMES" ]; then write_job "$LABEL_PREFIX-updates" check_updates.sh "" && ok "follow-up checks at $UPDATE_TIMES ($TIMEZONE)"
   else launchctl bootout "gui/$(id -u)/$LABEL_PREFIX-updates" 2>/dev/null || true; rm -f "$LA/$LABEL_PREFIX-updates.plist"; ok "follow-up checks off"; fi
 fi
@@ -903,13 +1058,13 @@ echo "Done. Test it now with: bash scripts/run_brief.sh --force"
 echo "Notifications: the first one asks to allow 'Brief Notifier'. If you skip that, it shows its own banner instead."
 `````
 
-<!-- mb:file path="scripts/uninstall.sh" kind="script" sha256="d13555d02269ac302b2282e85ea6f1b83c76e31b714d4f75afb9027e16061517" -->
+<!-- mb:file path="scripts/uninstall.sh" kind="script" sha256="d6d217a6a0c619a3a329679a2a0b55b3e069cee6f1442b8bf4a600f08081eb95" -->
 `````bash
 #!/bin/bash
-# Stops the scheduled brief and follow-up checks. Leaves your briefs, config and the notifier app in place.
+# Stops the scheduled brief, recaps and follow-up checks. Leaves your briefs, config and the notifier app in place.
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$DIR/config/settings.sh"
-for l in "$LABEL_PREFIX" "$LABEL_PREFIX-updates"; do
+for l in "$LABEL_PREFIX" "$LABEL_PREFIX-updates" "$LABEL_PREFIX-recaps"; do
   launchctl bootout "gui/$(id -u)/$l" 2>/dev/null && echo "stopped $l"
   rm -f "$HOME/Library/LaunchAgents/$l.plist"
 done

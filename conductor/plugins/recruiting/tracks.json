@@ -1,0 +1,10 @@
+{
+  "_about": "What each recruiting track is drilled on. `conductor plugins setup recruiting --track <name>` starts Technical Prep Items/Technical Prep.md with these areas. A track not listed here gets its areas built in the first drill. Behavioral and fit always runs on the interview-coach skill.",
+  "Equity research": ["Accounting", "Enterprise and equity value", "Valuation and comps", "DCF", "ER-specific work and modeling", "Stock pitches", "Industry knowledge (your coverage sectors)", "Markets and macro", "Behavioral and fit"],
+  "Investment banking": ["Accounting", "Enterprise and equity value", "Valuation and comps", "DCF", "M&A and merger models", "LBO", "Deals and markets", "Behavioral and fit"],
+  "Sales and trading": ["Markets and macro", "Products (rates, FX, equities, credit, commodities)", "Trade ideas and pitches", "Options and risk basics", "Mental math and brainteasers", "Behavioral and fit"],
+  "Private equity": ["Accounting", "Valuation and DCF", "LBO and paper LBO", "Investment cases", "Deals and markets", "Behavioral and fit"],
+  "Asset management and hedge funds": ["Accounting", "Valuation", "Stock pitches", "Portfolio construction and risk", "Markets and macro", "Behavioral and fit"],
+  "Consulting": ["Case frameworks", "Market sizing", "Mental math", "Charts and data", "Behavioral and fit"],
+  "Quant": ["Probability", "Statistics", "Brainteasers", "Coding", "Markets and options", "Behavioral and fit"]
+}

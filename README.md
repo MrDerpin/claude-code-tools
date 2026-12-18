@@ -4,20 +4,25 @@ Tools that make Claude Code more useful on a Mac. Each one is self-contained, an
 
 | Tool | What it does | Install |
 |---|---|---|
-| [**Conductor**](conductor/) | Run Claude Code as a team: a lead **Conductor** session (Opus) hands support tasks to cheaper **Worker** sessions that run in the background, with no extra windows. A menu bar item (`● 2●`) and a dashboard show who's doing what. A priority ladder settles file conflicts, playbooks brief Workers cheaply, and spawning follows your usage budget. | `bash conductor/install.sh` (move the folder to `~/Conductor` first) |
+| [**Claude Dashboard**](conductor/) | Run Claude Code as a small team: one lead session, **Bob**, plans each job and hands support tasks to cheaper **Worker** sessions in the background; **Steve**, the developer, changes the dashboard itself when you ask. A menu bar item and a dashboard show who's doing what, with **Plugins** (Studying, Recruiting, AI Check) that open in their own windows. | `bash conductor/install.sh` (move the folder to `~/Conductor` first) |
 | [Morning Brief](toolkit/Morning%20Brief.md) | A daily markdown brief on your companies, markets, calendar and to-dos, plus breaking-news checks and notifications. | Give the file to Claude Code: "Set up Morning Brief from Morning Brief.md" |
 | [Research Agent](toolkit/Research%20Agent.md) | An equity-research workspace: one folder per company, filings filed automatically, models filled from filings. | Same, with Research Agent.md |
 | [Next Event](toolkit/Next%20Event.md) | Menu bar item with your current or next calendar event and one-click Join. | Same, with Next Event.md |
-| [Claude Usage](toolkit/Claude%20Usage.md) | Menu bar item with your Claude Code session limit %, plus tokens and $ by day, week and month, and a status line. Conductor uses its usage reading for budgeting. | Same, with Claude Usage.md |
+| [Claude Usage](toolkit/Claude%20Usage.md) | Menu bar item with your Claude Code session limit %, plus tokens and $ by day, week and month, and a status line. Claude Dashboard uses its usage reading for budgeting. | Same, with Claude Usage.md |
 
-## Conductor in 30 seconds
-- Type `claude`. Every session is a **Conductor**, on Opus with its operating manual loaded. A second one for a parallel project is "Conductor 2". `command claude` gives plain Claude Code.
-- Give it a task. It does the parts that need judgment and hands off mechanical support work (formatting, proofreading, fact-checking, data extraction, research) to Workers on Sonnet or Haiku, then checks and integrates their reports.
-- **Ladder:** Conductor #0 > your own sessions #1 > Workers #2+. A hook stops a lower-ranked session from editing a file a higher-ranked one is working on.
-- **Budget:** CONSERVE / NORMAL / BURN modes from your real 5-hour usage window cap how many Workers can run. In the last hour of a window with room to spare, it uses the allowance before it resets.
-- **Your style:** drop samples of your own writing, formatted documents, Excel models and decks into `~/Conductor/examples/`, then click *Learn From My Examples*. Workers then format and edit like you do. The app walks you through this on first launch.
+## Claude Dashboard in 30 seconds
+- **New to it?** Read the one-page [Quick start](conductor/QUICKSTART.md). The app shows it on first launch, and the **?** button brings it back.
+- Type `claude`. That opens **Bob** (Sonnet by default) with his operating manual loaded; if Bob is already open you get an ordinary session. `command claude` gives plain Claude Code.
+- Give him a task. He does the parts that need judgment and hands mechanical work (formatting, proofreading, fact-checking, data extraction, research) to Workers on Haiku or Sonnet, then checks their reports.
+- **Scripts before tokens:** `conductor tools` lists scripts that do mechanical jobs with no model at all (proofing, dash fixes, Word and deck checks, PDF lookups, topic indexes, quotes). Workers get the ones that fit their job.
+- **Or use the dashboard:** drop files or type a task on the Agents tab and Bob gets it.
+- **Change anything by asking.** Models, names, colors, notifications, new plugins: ask Steve (click his row). Settings (gear) covers the common ones.
+- **Ladder:** Bob and Steve #0 > your own sessions #1 > Workers #2+. A hook stops a lower-ranked session from editing a file a higher-ranked one is working on.
+- **Budget:** CONSERVE / NORMAL / BURN modes from your real 5-hour usage window cap how many Workers can run.
+- **Your style:** add samples of your own writing and documents on the Context tab, and Workers format and edit like you do.
+- **Plugins** plug in through ports (playbooks, context, tools, skills); deleting a plugin folder never breaks the app. See [conductor/plugins/README.md](conductor/plugins/README.md).
 
-Needs macOS 13+, Claude Code, python3, and the Xcode command line tools. The installer backs up `~/.claude/settings.json` and `~/.zshrc` before touching them.
+Needs macOS 13+, Claude Code, python3, and the Xcode command line tools. Usage budgeting and the monthly usage alerts read the status line file that [Claude Usage](toolkit/Claude%20Usage.md) writes; The installer doesn't set that up, so install Claude Usage too (without it, the dashboard runs in NORMAL mode and shows no usage alerts). The installer backs up `~/.claude/settings.json` and `~/.zshrc` before touching them.
 
 ## Before using on a work computer
-Check your company's AI and software policy, and keep confidential material out of the examples folder.
+Check your company's AI and software policy, and keep confidential material out of the context folder.

@@ -1,0 +1,27 @@
+{
+  "_about": "Plugins that exist or are planned but may not be installed here. Installed plugins (a folder with plugin.json) win over these entries. The Plugins page lists both, grouped by section.",
+  "sections": [
+    [
+      "general",
+      "General"
+    ],
+    [
+      "professional",
+      "Work"
+    ],
+    [
+      "studying",
+      "Studying"
+    ]
+  ],
+  "plugins": [
+    {
+      "id": "studying",
+      "name": "Studying",
+      "icon": "graduationcap",
+      "section": "studying",
+      "order": 1,
+      "about": "Study guides and practice from your classwork, organized by term, class and file type."
+    }
+  ]
+}

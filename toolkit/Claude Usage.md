@@ -1,6 +1,6 @@
 # Claude Usage
 
-**Version: 1.0** (built 2026-12-01). One file that sets up a menu bar app showing your Claude Code usage.
+**Version: 1.0** (built 2026-12-03). One file that sets up a menu bar app showing your Claude Code usage.
 
 ## What it does (plain English)
 A small "✦ 13%" at the top of your Mac's screen shows how much of your current Claude Code session limit you've used. Click it for tokens and estimated cost for this session, today, this week, this month and this year, with breakdowns by day, week, month, folder and model.

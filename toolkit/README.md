@@ -5,7 +5,7 @@ A set of AI tools, each in one markdown file. Any AI can read a file and underst
 ## Tools
 | Tool | What it's for | Needs |
 |---|---|---|
-| [Morning Brief](Morning%20Brief.md) | A daily markdown brief at 6 AM on your companies, sectors, markets, calendar and to-dos, plus follow-up checks until 10 AM for breaking news. You get notifications that open the brief. | Mac, Claude Code |
+| [Morning Brief](Morning%20Brief.md) | A short daily brief (weather, top news, your interests, calendar and to-dos), a Weekly Recap every Saturday afternoon and a Monthly Recap on the 1st. Notifications open each one. Change anything by just asking Claude. | Mac, Claude Code |
 | [Research Agent](Research%20Agent.md) | An equity-research workspace: one folder per company with your Excel model and filings folders. It files downloaded filings, turns SEC pages into PDFs and fills in models from filings. | Mac, Claude Code, Python, Chrome |
 | [Next Event](Next%20Event.md) | A menu bar item showing your current or next calendar event ("Standup · in 12m"), with the rest of the day in its dropdown and one-click Join for Zoom/Meet/Teams. Read-only on your calendar. | Mac, Claude Code |
 | [Claude Usage](Claude%20Usage.md) | A menu bar item showing how much of your Claude Code session limit you've used, plus tokens and estimated $ by session, day, week, month and year, and a Claude Code status line. | Mac, Claude Code, Python |
@@ -22,4 +22,4 @@ The tools are generic. What makes them yours is an **About Me** file: who you ar
 ## Before using on a work computer
 Check the company's AI and software policy. Keep work-confidential information out of every profile and About Me file, and keep personal tools off firm systems unless they're allowed.
 
-Built 2026-12-01. Morning Brief 1.9, Research Agent 2.10, Next Event 1.0, Claude Usage 1.0.
+Built 2026-12-03. Morning Brief 1.10, Research Agent 2.12, Next Event 1.0, Claude Usage 1.0.

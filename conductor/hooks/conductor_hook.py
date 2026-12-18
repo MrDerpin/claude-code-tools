@@ -2,8 +2,9 @@
 SessionEnd for every session on this Mac (set in ~/.claude/settings.json). It:
 1. keeps state/sessions/<session id>.json current: role, rank, model, what the session is doing right now;
 2. guards file edits: before Edit/Write/MultiEdit/NotebookEdit, if a live session with a higher rank (lower number)
-   holds a lock on that file, the edit is refused with a note to report to the Conductor instead.
-   Ranks: Conductor 0, your own sessions 1, Workers 2+ in spawn order.
+   holds a lock on that file, the edit is refused with a note to put the change in its report instead.
+   Ranks: the main agent (Bob) and Steve 0, your own sessions 1, Workers 2+ in spawn order;
+3. hands the main agent and Steve their notices: dashboard tasks, Worker questions, notes.
 It must never break a session: any error just exits 0. Standard library only, so it runs fast with python3 -I.
 """
 import hashlib, json, os, re, subprocess, sys, tempfile, time
@@ -11,7 +12,9 @@ import hashlib, json, os, re, subprocess, sys, tempfile, time
 HOME = os.environ.get("CONDUCTOR_HOME") or os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 STATE = os.path.join(HOME, "state")
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+LOOK_TOOLS = {"Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "NotebookRead", "TodoWrite", "ToolSearch", "Skill"}   # looking, not doing
 LOCK_TTL = 30 * 60
+MAIN_ROLES = ("main", "conductor")   # "conductor": a session recorded before the 2026-12-18 rename
 
 
 def read_json(p, default=None):
@@ -78,30 +81,18 @@ def describe(tool, ti):
     if tool.startswith("mcp__"): return "Using " + tool.split("__")[-1].replace("_", " ")
     return f"Using {tool}"
 
-def conductor_name_for(sid):
-    """Ted, George, Jeff: the first name no live Conductor is using (an explicit non-generic CONDUCTOR_NAME wins)."""
-    env = os.environ.get("CONDUCTOR_NAME") or ""
-    try: names = (read_json(os.path.join(HOME, "config.json"), {}) or {}).get("conductor_names") or ["Ted", "George", "Jeff"]
-    except Exception: names = ["Ted", "George", "Jeff"]
-    if env and env in names: return env
-    taken = set()
-    sdir = os.path.join(STATE, "sessions")
-    for fn in os.listdir(sdir) if os.path.isdir(sdir) else []:
-        o = read_json(os.path.join(sdir, fn)) or {}
-        if o.get("id") != sid and o.get("role") == "conductor" and o.get("status") != "ended" and alive(o.get("pid") or 0):
-            taken.add(o.get("name"))
-    return next((n for n in names if n not in taken), env or "Conductor")
-
 def ensure_session(d, sid):
     path = os.path.join(STATE, "sessions", sid + ".json")
     s = read_json(path)
     if s and s.get("status") != "ended": return s, path
-    role = os.environ.get("CONDUCTOR_ROLE") or "solo"   # conductor | worker | judge (hidden) | solo
+    role = os.environ.get("CONDUCTOR_ROLE") or "solo"   # main (Bob) | dev (Steve) | worker | solo
+    if role == "conductor": role = "main"   # the old name for the main agent (before 2026-12-18)
     s = {"id": sid, "pid": claude_pid(), "cwd": d.get("cwd") or os.getcwd(), "role": role,
-         "rank": int(os.environ.get("CONDUCTOR_RANK") or (0 if role == "conductor" else 1)),
+         "rank": int(os.environ.get("CONDUCTOR_RANK") or (0 if role in MAIN_ROLES + ("dev",) else 1)),
          "worker_id": os.environ.get("CONDUCTOR_WORKER"), "transcript": d.get("transcript_path"),
          "model": model_from_transcript(d.get("transcript_path")), "status": "idle", "activity": "", "activity_at": time.time(), "started_at": time.time()}
-    s["name"] = conductor_name_for(sid) if role == "conductor" else (s["worker_id"] or "session")
+    s["name"] = (cfg_value("main_name", "") or "Bob" if role == "main" else
+                 (cfg_value("dev_name", "") or os.environ.get("CONDUCTOR_NAME") or "Steve") if role == "dev" else (s["worker_id"] or "session"))
     if s["worker_id"]:
         wp = os.path.join(STATE, "workers", s["worker_id"] + ".json")
         w = read_json(wp)
@@ -110,8 +101,16 @@ def ensure_session(d, sid):
             write_json(wp, w)
     return s, path
 
+def cfg_value(k, default):
+    try: return (read_json(os.path.join(HOME, "config.json"), {}) or {}).get(k) or default
+    except Exception: return default
+
+def is_main(s): return s.get("role") in MAIN_ROLES
+
 def color_of(s):
-    if s.get("role") == "conductor": return "#D97757"
+    colors = cfg_value("colors", {}) or {}
+    if is_main(s): return colors.get("main") or colors.get("conductor") or "#D97757"
+    if s.get("role") == "dev": return colors.get("dev") or "#00A2FF"
     if s.get("worker_id"):
         w = read_json(os.path.join(STATE, "workers", s["worker_id"] + ".json")) or {}
         return w.get("color", "")
@@ -128,36 +127,15 @@ def check_lock(s, fp):
         if l.get("rank", 9) < s.get("rank", 1):
             return (f"{os.path.basename(fp)} is being edited by {l.get('who', 'a higher-priority session')} (rank #{l.get('rank')}), "
                     f"which outranks you (#{s.get('rank')}). Don't edit it another way. Put your proposed change in your "
-                    "report for the Conductor and carry on with the rest of your task.")
+                    "report and carry on with the rest of your task.")
     write_json(lp, {"path": fp, "session": s["id"], "pid": s.get("pid"), "rank": s.get("rank", 1),
                     "who": s.get("name") or "session", "t": now})
     return None
 
 def pending_notices(s):
-    """Requests this Conductor must answer (it owns Workers someone wants), plus outcomes of its own requests."""
-    if s.get("role") != "conductor": return "", False
-    rdir = os.path.join(STATE, "requests")
-    if not os.path.isdir(rdir): return "", False
+    """What the main agent or Steve must see now: its Workers' questions, dashboard tasks for it, and notes left for it."""
+    if not (is_main(s) or s.get("role") == "dev"): return "", False   # Steve shares the Worker pool, so he gets the same notices
     msgs, urgent = [], False
-    for fn in sorted(os.listdir(rdir)):
-        p = os.path.join(rdir, fn); r = read_json(p)
-        if not r: continue
-        changed = False
-        if r["status"] == "open" and s["id"] in r.get("owners", []) and s["id"] not in r.get("notified", []) \
-                and s["id"] not in r.get("declined", {}):
-            mine = [w for w in (read_json(os.path.join(STATE, "workers", f), {}) or {} for f in os.listdir(os.path.join(STATE, "workers")))
-                    if w.get("parent") == s["id"] and w.get("status") in ("starting", "working", "idle")]
-            left = max(0, int(r["deadline"] - time.time()))
-            msgs.append(f"[Conductor request {r['id']}] {r['from_name']} needs a Worker slot for: \"{r['spec']['task'][:200]}\". "
-                        f"Every slot is taken. Your Workers: " + ", ".join(f"{w['id']} ({w.get('role')}: {(w.get('task') or '')[:60]})" for w in mine) +
-                        f". You have ~{left}s. If one of yours matters less, run `conductor yield {r['id']} <worker id>`. Otherwise run "
-                        f"`conductor decline {r['id']} \"<why>\"`. With no agreement, Judge Bob (hidden) decides, and his ruling is final.")
-            r.setdefault("notified", []).append(s["id"]); changed = True; urgent = True
-        if r["from"] == s["id"] and r["status"] in ("granted", "denied") and not r.get("outcome_seen"):
-            msgs.append(f"[Conductor request {r['id']}] {r['status'].upper()} by {r.get('decided_by')}: {r.get('reason', '')}"
-                        + (f" Your Worker {r.get('worker')} is starting." if r.get("worker") else ""))
-            r["outcome_seen"] = True; changed = True
-        if changed: write_json(p, r)
     wdir = os.path.join(STATE, "workers")
     for fn in (sorted(os.listdir(wdir)) if os.path.isdir(wdir) else []):
         p = os.path.join(wdir, fn); w = read_json(p)
@@ -169,13 +147,78 @@ def pending_notices(s):
     for fn in (sorted(os.listdir(idir)) if os.path.isdir(idir) else []):
         p = os.path.join(idir, fn); t = read_json(p)
         if not t or t.get("to") != s["id"] or t.get("delivered"): continue
-        msgs.append(f"[Dashboard task {t['id']}] the user dropped files for you (Judge Bob picked you: {t.get('reason', '')}).\n"
-                    + "\n".join(f"- {f}" for f in t["files"]) +
-                    f"\nWhat he wants: {t.get('note') or 'no note, so infer the most useful job from the files'}.\n"
-                    "Handle it like any request from them: do it yourself or hand it to a Worker, whichever is cheaper. "
+        files = t.get("files") or []
+        msgs.append(f"[Dashboard task {t['id']}] the user " + ("dropped files for you:\n" if files else "typed a task for you, no files.\n") +
+                    "".join(f"- {f}\n" for f in files) +
+                    f"What he wants: {t.get('note') or 'no note, so infer the most useful job from the files'}.\n" +
+                    "Handle it like any request from them: do it yourself or hand parts to Workers (`conductor spawn`), whichever is cheaper. "
                     "If you're mid-task, finish your current step first.")
         t["delivered"] = True; write_json(p, t); urgent = True
+        try: set_current(s["id"], t["id"])
+        except Exception: pass
+    for nm in ([s["name"]] if s.get("name") else []):   # notes left with `conductor note <name>` (and Worker start/end updates) for this session
+        np_ = os.path.join(STATE, "notes", nm.lower() + ".json")
+        notes = read_json(np_, []) or []
+        if notes:
+            for x in notes:
+                msgs.append(f"[Note for {nm} from {x.get('from', 'someone')}, left {time.strftime('%-I:%M %p', time.localtime(x['t']))}] {x['text']}")
+            try:
+                os.makedirs(os.path.join(STATE, "notes", "delivered"), exist_ok=True)
+                os.replace(np_, os.path.join(STATE, "notes", "delivered", f"{nm.lower()}-{int(time.time())}.json"))
+            except OSError: pass
     return "\n".join(msgs), urgent
+
+def _cur_path(sid):
+    os.makedirs(os.path.join(STATE, "current"), exist_ok=True)
+    return os.path.join(STATE, "current", sid + ".json")
+
+def set_current(sid, task, new_turn=False):
+    """The task the main agent is working on now (Workers it spawns attach to it) and every task this turn touched
+    (they all get the turn's final reply as their outcome)."""
+    c = {} if new_turn else (read_json(_cur_path(sid), {}) or {})
+    turn = [t for t in c.get("turn", []) if t != task] + [task]
+    write_json(_cur_path(sid), {"task": task, "turn": turn[-6:], "at": time.time()})
+
+def record_prompt(s, prompt):
+    p = (prompt or "").strip()
+    if not p: return
+    m = re.match(r"New task (t\d+) from", p)
+    if m: set_current(s["id"], m.group(1), new_turn=True); return   # a dashboard task: the typed wake-up line or the first message
+    m = re.match(r"Worker (w\d+) finished\. Its note is attached", p)
+    if m:   # the typed wake-up line when a Worker finishes (bin/conductor _wake_parent): the report belongs to that Worker's task
+        w = read_json(os.path.join(STATE, "workers", m.group(1) + ".json"), {}) or {}
+        if w.get("task_id"): set_current(s["id"], w["task_id"], new_turn=True)
+        return
+    tid = "p%d" % int(time.time() * 1000)
+    os.makedirs(os.path.join(STATE, "tasks"), exist_ok=True)
+    write_json(os.path.join(STATE, "tasks", tid + ".json"), {"id": tid, "kind": "prompt", "owner": s["id"],
+               "owner_name": s.get("name") or "Bob", "created": time.time(), "prompt": p[:2000]})
+    set_current(s["id"], tid, new_turn=True)
+
+def last_reply(transcript):
+    """The last assistant text in a transcript (reads only the tail)."""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, 2); size = f.tell(); f.seek(max(0, size - 400_000)); lines = f.read().split(b"\n")
+        for l in reversed(lines):
+            if b'"assistant"' not in l: continue
+            try: e = json.loads(l)
+            except Exception: continue
+            m = e.get("message") or {}
+            if e.get("type") != "assistant" or not isinstance(m, dict): continue
+            txt = "".join(c.get("text", "") for c in (m.get("content") or []) if isinstance(c, dict) and c.get("type") == "text").strip()
+            if txt: return txt
+    except Exception: pass
+    return ""
+
+def record_outcome(s, d):
+    c = read_json(_cur_path(s["id"]), {}) or {}
+    if not c.get("turn"): return
+    txt = d.get("last_assistant_message") or last_reply(s.get("transcript") or d.get("transcript_path") or "")
+    if not txt: return
+    os.makedirs(os.path.join(STATE, "outcomes"), exist_ok=True)
+    for t in c["turn"]:
+        write_json(os.path.join(STATE, "outcomes", t + ".json"), {"text": txt[:3000], "t": time.time(), "by": s.get("name")})
 
 def main():
     try: d = json.load(sys.stdin)
@@ -192,18 +235,24 @@ def main():
         m = d.get("model")
         s["model"] = (m.get("id") if isinstance(m, dict) else m) or model_from_transcript(s.get("transcript")) or s.get("model")
         s["status"], s["activity"] = "idle", "Started"
-        if s["role"] not in ("solo", "judge"): log_event("session", f"{who} is up", who, color_of(s))
+        if s["role"] != "solo": log_event("session", f"{who} is up", who, color_of(s))
     elif ev == "UserPromptSubmit":
         s["status"], s["activity"], s["activity_at"] = "working", "Prompt: " + short(d.get("prompt"), 120), now
+        s["turn_start"], s["turn_tools"], s["turn_work"] = now, 0, 0
+        if is_main(s):
+            try: record_prompt(s, d.get("prompt"))
+            except Exception: pass
         note, _ = pending_notices(s)
         if note:
             write_json(path, s)
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}}))
             return
-        if s["role"] == "conductor": log_event("prompt", f"{who}: {short(d.get('prompt'), 140)}", who, color_of(s))
+        if is_main(s): log_event("prompt", f"{who}: {short(d.get('prompt'), 140)}", who, color_of(s))
     elif ev == "PreToolUse":
         tool, ti = d.get("tool_name", ""), d.get("tool_input") or {}
         s["status"], s["activity"], s["activity_at"] = "working", describe(tool, ti), now
+        s["turn_tools"] = s.get("turn_tools", 0) + 1
+        if tool not in LOOK_TOOLS: s["turn_work"] = s.get("turn_work", 0) + 1   # the final-report nudge counts only these
         if tool in EDIT_TOOLS:
             refusal = check_lock(s, ti.get("file_path") or ti.get("notebook_path"))
             if refusal:
@@ -227,10 +276,30 @@ def main():
         note, urgent = pending_notices(s)
         if note and not d.get("stop_hook_active"):
             write_json(path, s)
-            print(json.dumps({"decision": "block", "reason": note}))   # make the Conductor answer before it goes idle
+            print(json.dumps({"decision": "block", "reason": note}))   # make it answer before it goes idle
             return
+        reply = (d.get("last_assistant_message") or "").strip()
+        if is_main(s) and not d.get("stop_hook_active") and s.get("turn_work", 0) > 0 \
+                and s.get("turn_start") and s.get("nudged_turn") != s["turn_start"] and not reply.endswith("?"):
+            # 2026-12-18: only turns that did work (not just reading or loading a skill), and never when Bob ended by asking
+            # The user something: in tutoring those nudges cost an Opus turn each to say "no final report yet".
+            say = read_json(os.path.join(STATE, "say", sid + ".json"), {}) or {}
+            if not ((say.get("say") or "").lower().startswith("final report") and (say.get("updated") or 0) >= s["turn_start"]):
+                s["nudged_turn"] = s["turn_start"]
+                try: record_outcome(s, d)   # the real answer is the outcome; the reply to this nudge only replaces it if it's a final report
+                except Exception: pass
+                write_json(path, s)
+                print(json.dumps({"decision": "block", "reason":
+                    "No final report this turn. If the job the user gave you is finished, run `conductor say \"Final report. Done: … "
+                    "Open: … Needs the user: … (or none)\"` now (under 240 characters), then stop. If you're still mid-job or "
+                    "waiting on the user's answer, don't send one; just stop again."}))
+                return
         s["status"], s["activity_at"] = "idle", now
         s["activity"] = "Idle — " + s.get("activity", "").replace("Idle — ", "")
+        after_nudge = d.get("stop_hook_active") and s.get("nudged_turn") == s.get("turn_start")
+        if is_main(s) and (not after_nudge or reply.lower().startswith("final report")):
+            try: record_outcome(s, d)
+            except Exception: pass
         s["model"] = model_from_transcript(s.get("transcript") or d.get("transcript_path")) or s.get("model")
     elif ev == "SessionEnd":
         s["status"], s["ended_at"] = "ended", now
@@ -239,7 +308,11 @@ def main():
             if (read_json(lp) or {}).get("session") == sid:
                 try: os.remove(lp)
                 except OSError: pass
-        if s["role"] not in ("solo", "judge"): log_event("session", f"{who} closed", who, color_of(s))
+        if s["role"] != "solo": log_event("session", f"{who} closed", who, color_of(s))
+        if is_main(s) or s["role"] == "dev":   # tidy its finished Workers off the dashboard (they're kept in history)
+            try: subprocess.Popen([sys.executable, os.path.join(HOME, "bin", "conductor"), "clear", "--parent", sid],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            except Exception: pass
     write_json(path, s)
 
 if __name__ == "__main__":

@@ -1,0 +1,18 @@
+{
+  "opens": "window",
+  "view": "work",
+  "name": "Studying",
+  "icon": "graduationcap",
+  "section": "studying",
+  "order": 1,
+  "workers": [
+    "study"
+  ],
+  "setup": "terms",
+  "about": "Your Studying folder: Classes by term (F26, W27, S27, Su27) with an Archive for past terms, plus Extracurricular. Study guides, practice sets and exam plans come from your own files. Being taught, quizzed or drilled runs on the socratic-tutor skill (Jane Street).",
+  "skills": [
+    "socratic-tutor"
+  ],
+  "folder_config": "studying_folder",
+  "folder_default": "~/Desktop/Studying"
+}
