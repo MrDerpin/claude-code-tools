@@ -4,11 +4,18 @@ Tools that make Claude Code more useful on a Mac. Each one is self-contained, an
 
 | Tool | What it does | Install |
 |---|---|---|
-| [**Claude Dashboard**](conductor/) | Run Claude Code as a small team: one lead session, **Bob**, plans each job and hands support tasks to cheaper **Worker** sessions in the background; **Steve**, the developer, changes the dashboard itself when you ask. A menu bar item and a dashboard show who's doing what, with **Plugins** (Writing, Modeling, PowerPoint, Equity Research, Studying, Recruiting, AI Check) you add on its Plugins page. | `bash conductor/install.sh` (move the folder to `~/Conductor` first) |
+| [**Claude Dashboard**](conductor/) | Run Claude Code as a small team: one lead session, **Bob**, plans each job and hands support tasks to cheaper **Worker** sessions in the background; **Steve**, the developer, changes the dashboard itself when you ask. A menu bar item and a dashboard show who's doing what, with **Plugins** (Writing, Modeling, PowerPoint, Equity Research, Studying, Recruiting, AI Check) you add on its Plugins page. | See [Install](#install-claude-dashboard) below |
 | [Morning Brief](toolkit/Morning%20Brief.md) | A daily markdown brief on your companies, markets, calendar and to-dos, plus breaking-news checks and notifications. | Give the file to Claude Code: "Set up Morning Brief from Morning Brief.md" |
 | [Modeling Agent](toolkit/Research%20Agent.md) | Builds and updates your Excel models from SEC filings: one folder per company, each with its own copy of your model, filings filed automatically, and the reported numbers filled in from EDGAR. **You need your own Excel model in its `Context/` folder:** it copies that model for each company and fills it in, so without one there's nothing to fill. Put the model in the folder before setup and Claude moves it into `Context/`. | Same, with Research Agent.md (the file keeps its old name) |
 | [Next Event](toolkit/Next%20Event.md) | Menu bar item with your current or next calendar event and one-click Join. | Same, with Next Event.md |
 | [Claude Usage](toolkit/Claude%20Usage.md) | Menu bar item with your Claude Code session limit %, plus tokens and $ by day, week and month, and a status line. Claude Dashboard uses its usage reading for budgeting. | Same, with Claude Usage.md |
+
+## Install Claude Dashboard
+1. Download this repo: the green **Code** button > **Download ZIP** (then unzip it), or `git clone https://github.com/MrDerpin/claude-code-tools.git`.
+2. Move its `conductor` folder to your home folder and name it `Conductor` (so it's `~/Conductor`). Not Desktop, Documents or Downloads: macOS blocks background access there.
+3. In Terminal: `bash ~/Conductor/install.sh`. It takes a minute (it builds the app), then the dashboard opens a short setup window.
+
+What it changes: it adds a hook to `~/.claude/settings.json` and a few lines to `~/.zshrc` (both backed up first), so from then on plain `claude` opens Bob (`command claude` is plain Claude Code). It also puts a `conductor` command in `~/.local/bin`, a **Context** folder link on your Desktop, the app in `/Applications/Claude Apps`, and a start-at-login item. It makes four one-word Claude requests to see which models your plan includes. `bash ~/Conductor/uninstall.sh` undoes all of it and keeps your files.
 
 ## Claude Dashboard in 30 seconds
 - **New to it?** Read the one-page [Quick start](conductor/QUICKSTART.md). The app shows it on first launch, and the **?** button brings it back.
@@ -22,7 +29,7 @@ Tools that make Claude Code more useful on a Mac. Each one is self-contained, an
 - **Your style:** add samples of your own writing and documents on the Context tab, and Workers format and edit like you do.
 - **Plugins:** Writing, Modeling and PowerPoint come added, each with a folder in the **Context** folder on your Desktop (next to You). Click **Add** on the Plugins page for more: Equity Research adds a Context folder too; Studying and Recruiting get their own Desktop folders. Removing one keeps your files. Plugins plug in through ports (playbooks, context, tools, skills); see [conductor/plugins/README.md](conductor/plugins/README.md).
 
-Needs macOS 13+, Claude Code, python3, and the Xcode command line tools. Usage budgeting and the monthly usage alerts read the status line file that [Claude Usage](toolkit/Claude%20Usage.md) writes; The installer doesn't set that up, so install Claude Usage too (without it, the dashboard runs in NORMAL mode and shows no usage alerts). The installer backs up `~/.claude/settings.json` and `~/.zshrc` before touching them, and `bash conductor/uninstall.sh` undoes it (your files stay). Optional, for the Word, PowerPoint and PDF scripts: `pip3 install python-docx python-pptx pymupdf`.
+Needs macOS 13+, Claude Code, python3, and the Xcode command line tools. Usage budgeting and the monthly usage alerts read the status line file that [Claude Usage](toolkit/Claude%20Usage.md) writes; the installer doesn't set that up, so install Claude Usage too (without it, the dashboard runs in NORMAL mode and shows no usage alerts). Optional, for the Word, PowerPoint, Excel and PDF scripts: `pip3 install python-docx python-pptx openpyxl pymupdf`.
 
 ## Before using on a work computer
 Check your company's AI and software policy, and keep confidential material out of the context folder.

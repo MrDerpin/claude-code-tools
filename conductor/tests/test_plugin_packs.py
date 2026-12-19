@@ -69,13 +69,17 @@ class Shipped(PackTest):
         self.assertEqual((reading["folder_config"], reading["folder_default"]), ("reading_folder", "~/Desktop/Reading"))
 
     def test_playbook_headers_are_complete(self):
+        # the shipped prompts say "the user": never this install's own user's name (from Settings, when there is one;
+        # read here rather than written in the test, so the published copy checks the same thing)
+        cp = os.path.join(REPO, "config.json")
+        owner = (json.loads(read_file(cp)).get("user_name") or "").strip() if os.path.isfile(cp) else ""
         for pid, (workers, _) in PACKS.items():
             for w in workers:
                 text = read_file(os.path.join(REPO, "plugins", pid, "playbooks", w, "PLAYBOOK.md"))
                 head = text.split("---")[1]
                 for key in ("role:", "model:", "skills:", "color:", "use_when:"): self.assertIn(key, head, (w, key))
                 self.assertLess(len(text.splitlines()), 60, w)
-                self.assertNotIn("the user", text, w)
+                if owner: self.assertNotIn(owner, text, w)
 
     def test_pr_review_and_inbox_forbid_the_dangerous_actions(self):
         pr = read_file(os.path.join(REPO, "plugins", "coding", "playbooks", "pr-review", "PLAYBOOK.md"))

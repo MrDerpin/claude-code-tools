@@ -56,7 +56,7 @@ if [ -f "$AGENT" ]; then
   rm "$AGENT" && echo "Claude Dashboard no longer starts at login."
 fi
 
-if [ -d "$APP_DIR/Claude Dashboard.app" ]; then
+if [ -d "$APP_DIR/Claude Dashboard.app" ]; then mkdir -p "$HOME/.Trash"
   osascript -e 'tell application "Claude Dashboard" to quit' >/dev/null 2>&1 || pkill -x "Claude Dashboard" || true
   mv "$APP_DIR/Claude Dashboard.app" "$HOME/.Trash/Claude Dashboard $(date +%Y%m%d-%H%M%S).app" && echo "Moved Claude Dashboard to the Trash."
 fi
