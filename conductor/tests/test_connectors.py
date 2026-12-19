@@ -47,6 +47,18 @@ class ConnectorsCommandTest(ConductorTest):
     def refresh(self, text=MCP_LIST, code="0"):
         return self.cli("connectors", "--refresh", "--json", env={"FAKE_MCP_LIST": text, "FAKE_MCP_EXIT": code})
 
+    def test_finds_claude_outside_the_apps_path(self):
+        """2026-12-19 audit: Claude Code installed with nvm, volta or a custom npm folder isn't on the PATH the app gives
+        the CLI. install.sh records its folder as claude_dir; the CLI adds it (and the usual install folders) to PATH."""
+        no_claude = "/usr/bin:/bin:/usr/sbin:/sbin"   # no stand-in, and not this Mac's own claude either
+        env = {"PATH": no_claude, "FAKE_MCP_LIST": MCP_LIST}
+        self.write_config(claude_dir=self.fakebin)
+        r = self.cli("connectors", "--refresh", "--json", env=env)
+        self.assertIn("Google Drive", r.stdout)
+        self.write_config(claude_dir=os.path.join(self.tmp, "nowhere"))
+        r = self.cli("connectors", "--refresh", "--json", env=env, check=False)
+        self.assertIn("wasn't found", json.loads(r.stdout)["error"])   # (the last good list stays on show)
+
     def test_not_checked_yet(self):
         self.assertIn("Not checked yet", self.cli("connectors").stdout)
         self.assertEqual(self.calls(), [])   # reading never runs claude

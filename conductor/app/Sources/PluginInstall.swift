@@ -58,7 +58,7 @@ struct PluginInstallView: View {
                 if busy { ProgressView().controlSize(.small) }
                 Text(status).font(.caption).foregroundColor(.secondary).lineLimit(2)
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)   // an install running can't be left half-seen
                 Button(preview?.update == true ? "Update" : "Add") { install() }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(busy || !(preview?.ok ?? false) || preview?.url != trimmed)

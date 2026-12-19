@@ -303,12 +303,19 @@ class LinkSafety(InstallTest):
         repo = self.make_repo("many", use_git=False)
         for i in range(2001): self.put(os.path.join(repo, "data", f"{i}.txt"), "x")
         p = self.preview(repo, code=1)
-        self.assertTrue(any("2,00" in x and "limit is 2,000" in x for x in p["problems"]), p["problems"])
+        self.assertTrue(any("2,000" in x and "limit is 2,000" in x for x in p["problems"]), p["problems"])
         repo = self.make_repo("heavy", use_git=False)
         for i in range(3):
             with open(os.path.join(repo, f"part{i}.bin"), "wb") as f: f.truncate(19 * 1024 * 1024)
         p = self.preview(repo, code=1)
         self.assertTrue(any("limit is 50 MB" in x for x in p["problems"]), p["problems"])
+
+    def test_a_huge_local_folder_is_refused_before_copying(self):
+        big = os.path.join(self.tmp, "big")
+        for i in range(2001): self.put(os.path.join(big, f"d{i // 500}", f"f{i}.txt"), "x")
+        p = self.preview(big, code=1)
+        self.assertTrue(any("too big to be a plugin" in x for x in p["problems"]), p["problems"])
+        self.assertEqual(self.downloads_left(), [])
 
     def test_old_downloads_are_cleaned_up(self):
         old = self.path("plugin-downloads", "dl-old123"); os.makedirs(os.path.join(old, "repo"))

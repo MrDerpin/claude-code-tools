@@ -16,7 +16,7 @@ The user makes the judgment calls in their models. Your job is mechanical: run t
 3. If it refuses because the file has charts, pictures or pivot tables (openpyxl would drop them), don't use --force. Stop and report what would be lost; the user decides.
 4. If a `~$` lock file sits next to the model, it's open in Excel: say so (the copy won't have unsaved changes).
 
-The script's rule is the user's: green for a formula that pulls from another tab or workbook, blue for a typed number (historicals and the growth rates and assumptions they type), black for any other formula. Text, dates, year headers, red flags and hidden sheets are left alone. Don't recolor anything by hand on top of it.
+The script follows the usual modeling convention: green for a formula that pulls from another tab or workbook, blue for a typed number (historicals and the growth rates and assumptions they type), black for any other formula. Text, dates, year headers, red flags and hidden sheets are left alone. Don't recolor anything by hand on top of it.
 
 ## Then: brief suggestions, no edits
 If `$CONDUCTOR_HOME/context/modeling/NOTES.md` exists, compare against its rules (learned from the user's own models); otherwise use common sense. In a few short lines, suggest anything that looks inconsistent: a number format that differs from the rest of its row, a font or size off from the sheet's, a hard-code inside a formula the script listed (`=BJ209+0.5`). Cell address and one line each. The user makes these changes themselves.

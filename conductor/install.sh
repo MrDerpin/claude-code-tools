@@ -22,6 +22,15 @@ else
   echo "You already have a different program at $LINK, so it was left alone. The dashboard works anyway; to type Conductor's commands yourself, use $HERE/bin/conductor."
 fi
 [ -f "$HERE/config.json" ] || cp "$HERE/config.example.json" "$HERE/config.json"
+# Remember where Claude Code is: the app starts the CLI with a short PATH that may not include it (nvm, volta, npm).
+python3 - "$HERE/config.json" "$(dirname "$(command -v claude)")" <<'PYEOF'
+import json, sys
+p, d = sys.argv[1], sys.argv[2]
+with open(p) as f: c = json.load(f)
+if c.get("claude_dir") != d:
+    c["claude_dir"] = d
+    with open(p, "w") as f: json.dump(c, f, indent=2); f.write("\n")
+PYEOF
 "$HERE/bin/conductor" examples >/dev/null   # creates context/ with you/; each plugin you add on the Plugins page brings its folder
 # The context folder shows on the Desktop as "Context": a link, so the app never needs macOS's Desktop permission.
 OLD_CTX="$(readlink "$HOME/Desktop/Context" 2>/dev/null || true)"

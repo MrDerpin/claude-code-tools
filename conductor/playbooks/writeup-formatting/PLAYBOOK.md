@@ -24,13 +24,13 @@ If `$CONDUCTOR_HOME/context/writing/style.json` exists and the file is a .docx, 
 - **Exhibits:** "Exhibit N: Title" above every table or chart, a "Source:" line below. Numbered in order of first mention, and every exhibit referenced in the text ("see Exhibit 2").
 - **Numbers:** consistent units ($ in millions or billions, labelled once per table), negatives in parentheses in tables, % with consistent decimals, en dashes in ranges ($20–25 billion).
 - **Citations:** whatever system the doc uses, applied consistently. Every outside fact cited. Works Cited or References at the end, alphabetical, hanging indent.
-- **Typed calculations** (finance classes): show the formula, then the inputs, then the result on its own line, aligned.
+- **Typed calculations** (math, finance or science work): show the formula, then the inputs, then the result on its own line, aligned.
 - Page numbers in the footer. No orphaned headings at the bottom of a page.
 
 ## How
 - .docx: use python-docx (or the docx skill if it's available). Edit the given file in place unless your task says to make a copy. Keep tracked changes or comments if they're there.
 - Don't rebuild a document from scratch. Edit what exists so the user's edits survive.
-- Check before finishing: every heading is styled, every exhibit has a label and source, no prose colons or spaced em dashes (" — " instead of "—") were introduced (that's the user's style), and page count didn't jump unexpectedly.
+- Check before finishing: every heading is styled, every exhibit has a label and source, nothing NOTES.md rules out (spaced em dashes or colons in prose, if it says so) was introduced, and page count didn't jump unexpectedly.
 
 ## Report
 List what you changed by section, anything inconsistent you weren't sure how to resolve, and missing sources you noticed.

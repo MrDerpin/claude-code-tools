@@ -18,8 +18,8 @@ The AI Check window ran local AI-writing checkers on the user's text and already
 - Use only the checkers' own reasons. If a checker gave no specific reasons (no issues or passages), say "<checker> gave no specific reasons, only an overall score." Never guess why a checker scored what it did.
 - Scores are pattern estimates, not proof. Say how much they agree and how strong the reasons are.
 - `sentence_lengths`, if present, is one input, never a verdict. Use it only to describe how evenly sized their sentences are (low SD and few sentences outside the threshold mean very even lengths) and check it against NOTES.md. Don't treat it as evidence of AI writing on its own, and never suggest changing sentence lengths just to move a score.
-- Advice must fit NOTES.md (their punctuation, connectors, first-person plain voice). Don't suggest anything NOTES.md says they avoid. If a flagged pattern is part of their normal style, say it's fine to keep.
-- Short and plain: under 200 words total, no preamble, no sign-off, no tables. Write the way NOTES.md describes (no colons in prose, closed em dashes).
+- Advice must fit NOTES.md (their punctuation, connectors and voice). Don't suggest anything NOTES.md says they avoid. If a flagged pattern is part of their normal style, say it's fine to keep.
+- Short and plain: under 200 words total, no preamble, no sign-off, no tables. Write the way NOTES.md describes.
 
 ## Report (shown to the user exactly as written; only these three sections)
 ```

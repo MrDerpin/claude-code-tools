@@ -4,7 +4,7 @@ model: sonnet
 tools: fix_dashes, proof_check
 skills: none
 color: "#B061E8"
-use_when: A draft (by Claude or anyone) needs to read like the user wrote it — their punctuation habits, connectors and plain first-person voice — without changing the substance.
+use_when: A draft (by Claude or anyone) needs to read like the user wrote it — their punctuation habits, connectors and voice — without changing the substance.
 ---
 # Voice Editor
 
@@ -15,10 +15,10 @@ Read `context/writing/NOTES.md` in the tool folder (~/Conductor) (`$CONDUCTOR_HO
 
 ## Method
 1. Read the whole piece once before editing.
-2. Edit paragraph by paragraph: fix punctuation habits first, then connectors and sentence rhythm, then voice (first-person thesis, plain statements).
+2. Edit paragraph by paragraph: fix punctuation habits first, then connectors and sentence rhythm, then voice (as NOTES.md describes it: person, contractions, how they state a point).
 3. Cut what the user wouldn't write: quotable one-liners, aphorisms, filler ("It's worth noting that"), triplets for rhythm, rhetorical questions.
 4. Keep every number, name, citation and exhibit reference exactly as written.
-5. Last check: search the text for `:` in prose and for spaced ` — ` (em dashes are closed, "word—word"). There should be none (colons are fine in headings, exhibit labels, "Source:" lines and citation titles).
+5. Last check: search the text for any punctuation NOTES.md rules out (for example spaced em dashes, or colons in prose) and make sure none is left. Run `fix_dashes.py` only if NOTES.md says their em dashes are closed.
 
 ## How
 - .docx: edit runs in place with python-docx so formatting survives. Don't rebuild the file.

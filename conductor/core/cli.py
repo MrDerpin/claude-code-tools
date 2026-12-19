@@ -1145,8 +1145,25 @@ COMMANDS = {
 }
 
 
+def claude_on_path():
+    """Make sure a bare `claude` works in everything this CLI starts (2026-12-19 audit). The app runs the CLI with a
+    short PATH, so Claude Code installed with nvm, volta, bun or a custom npm folder wasn't found: add the folder
+    install.sh recorded (config claude_dir), then the usual install folders, when `claude` isn't on PATH already."""
+    import glob, shutil
+    if shutil.which("claude"): return
+    home = os.path.expanduser("~")
+    dirs = [cfg().get("claude_dir") or "", os.path.join(home, ".local/bin"), os.path.join(home, ".claude/local"),
+            "/opt/homebrew/bin", "/usr/local/bin", os.path.join(home, ".npm-global/bin"), os.path.join(home, ".volta/bin"),
+            os.path.join(home, ".bun/bin")] + sorted(glob.glob(os.path.join(home, ".nvm/versions/node/*/bin")), reverse=True)
+    for dr in dirs:
+        if dr and os.access(os.path.join(dr, "claude"), os.X_OK):
+            os.environ["PATH"] = dr + os.pathsep + os.environ.get("PATH", ""); return
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
+    try: claude_on_path()
+    except Exception: pass
     fn = COMMANDS.get(args[0] if args else "help")
     if not fn: die(f"Unknown command '{args[0]}'. Try `conductor help`.")
     fn(args[1:])

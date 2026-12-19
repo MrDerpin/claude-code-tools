@@ -119,7 +119,7 @@ struct WelcomeView: View {
                 if step < 4 {
                     // no Return shortcut on the questions step: Return there moves between answers (questionsStep)
                     Button("Next") { step += 1 }.keyboardShortcut(step == 3 ? nil : KeyboardShortcut.defaultAction)
-                        .disabled((step == 0 && m.checking) || (step == 1 && !m.nameError.isEmpty))
+                        .disabled(step == 1 && !m.nameError.isEmpty)   // not held up by the login check: a slow one can take a minute or two
                 } else {
                     Button(m.saving ? "Saving…" : "Finish") {
                         m.save(everything: true) { ok in if ok { store.refresh(); dismiss() } }

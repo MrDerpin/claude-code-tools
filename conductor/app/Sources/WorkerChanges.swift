@@ -123,7 +123,7 @@ struct WorkerChangesView: View {
             HStack(spacing: 8) {
                 if !message.isEmpty { Text(message).font(.caption).foregroundColor(.secondary).lineLimit(2) }
                 Spacer()
-                Button("Revert all") { run(["revert", wid]) }
+                Button("Revert all") { if confirm("Put every file back as it was before \(wid)?", "\(wid)'s versions are kept, so you can undo each file afterwards. Files it created are deleted.", "Revert All") { run(["revert", wid]) } }
                     .disabled(busy || changed == 0 || data?.running == true)
                     .help("Put every file back as it was before \(wid). Its version is kept, so you can undo this.")
                 Button("Accept all") { if confirmAcceptAll() { run(["accept", wid]) } }
@@ -182,7 +182,7 @@ struct WorkerChangesView: View {
                     Button("Revert") { run(["revert", wid, f.id]) }.disabled(busy || data?.running == true)
                         .help(f.existed ? "Put this file back as it was before \(wid)" : "Delete this file (\(wid) created it)")
                 }
-                Button("Accept") { run(["accept", wid, f.id]) }.disabled(busy || data?.running == true)
+                Button("Accept") { if confirm("Keep \(wid)'s version of \(f.name)?", "The saved original is deleted, so this can't be undone.", "Keep") { run(["accept", wid, f.id]) } }.disabled(busy || data?.running == true)
                     .help("Keep \(wid)'s version and delete the saved original")
                 if f.exists { Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: f.id)) } }
             }
@@ -213,10 +213,14 @@ struct WorkerChangesView: View {
 
     /// Accept all can't be undone (the saved originals are deleted), so it asks first.
     private func confirmAcceptAll() -> Bool {
+        confirm("Keep all of \(wid)'s edits?", "The saved originals are deleted, so this can't be undone.", "Keep All")
+    }
+
+    /// Asks before a change that deletes something (2026-12-19 audit: per-file Accept and Revert all asked nothing).
+    private func confirm(_ title: String, _ detail: String, _ yes: String) -> Bool {
         let a = NSAlert()
-        a.messageText = "Keep all of \(wid)'s edits?"
-        a.informativeText = "The saved originals are deleted, so this can't be undone."
-        a.addButton(withTitle: "Keep All"); a.addButton(withTitle: "Cancel")
+        a.messageText = title; a.informativeText = detail
+        a.addButton(withTitle: yes); a.addButton(withTitle: "Cancel")
         return a.runModal() == .alertFirstButtonReturn
     }
 

@@ -125,6 +125,7 @@ def fetch(url):
     try:
         local = os.path.expanduser(target)
         if not target.startswith("file://") and os.path.isdir(local) and not os.path.exists(os.path.join(local, ".git")):
+            _too_big_to_copy(local)   # a pasted ~ or ~/Documents is refused before anything is copied (2026-12-19 audit)
             shutil.copytree(local, dest, symlinks=True, ignore=shutil.ignore_patterns(".git"))
             commit = ""
         else:
@@ -159,6 +160,21 @@ def _slug(text):
 def _short(path):
     home = os.path.expanduser("~")
     return "~" + path[len(home):] if path.startswith(home + os.sep) else path
+
+
+def _too_big_to_copy(folder):
+    """Raises Bad as soon as a local folder passes the plugin limits (files or total size), without copying anything."""
+    n = total = 0
+    for dirpath, dirnames, filenames in os.walk(folder):
+        dirnames[:] = [x for x in dirnames if x != ".git"]
+        for fn in filenames:
+            n += 1
+            try: total += os.lstat(os.path.join(dirpath, fn)).st_size
+            except OSError: pass
+            if n > MAX_FILES:
+                raise Bad(f"{_short(folder)} has over {MAX_FILES:,} files (the limit is {MAX_FILES:,}), too big to be a plugin. Pick the plugin's own folder.")
+            if total > MAX_TOTAL:
+                raise Bad(f"{_short(folder)} is over {MAX_TOTAL // (1024 * 1024)} MB (the limit is {MAX_TOTAL // (1024 * 1024)} MB), too big to be a plugin. Pick the plugin's own folder.")
 
 
 def scan(root):

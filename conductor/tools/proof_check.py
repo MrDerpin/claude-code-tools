@@ -53,7 +53,7 @@ def check(items):
         for m in DOUBLED.finditer(body):
             if m.group(1).lower() not in OK_DOUBLES: add(where, "doubled word", body[max(0, m.start() - 20):m.end() + 20])
         if DOUBLE_SPACE.search(body) and not body.startswith("|"): add(where, "double space", body)
-        for m in SPACED_DASH.finditer(body): add(where, "spaced em dash (closed style: a—b)", body[max(0, m.start() - 20):m.end() + 20])
+        for m in SPACED_DASH.finditer(body): add(where, "spaced em dash (a slip only if your style closes them: a—b)", body[max(0, m.start() - 20):m.end() + 20])
         for m in SPACE_PUNCT.finditer(body):
             if not re.match(r"\S[ \u00a0]+[.]{3}", body[m.start():]): add(where, "space before punctuation", body[max(0, m.start() - 20):m.end() + 10])
         for o, c in ("()", "[]"):
