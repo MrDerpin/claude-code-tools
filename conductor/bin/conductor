@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """conductor: the command line behind the dashboard. The commands live in core/cli.py; `conductor help` lists them.
 
-The main agent (Bob) is a lead Claude Code session (Opus) that starts Worker sessions, gives each one a playbook and a
+The main agent (Bob) is a lead Claude Code session (model from config.json conductor_model) that starts Worker sessions, gives each one a playbook and a
 task, and stops them when they're done. This CLI does the bookkeeping and prints the JSON the dashboard app shows. The
 hook (hooks/conductor_hook.py) records what every Claude Code session is doing. All state lives in <home>/state.
 """

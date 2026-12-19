@@ -3,18 +3,17 @@
 Each command only parses its arguments, calls the core modules below and prints. bin/conductor is just a launcher
 for main(). Run `conductor help` for the list.
 """
-import json, os, re, shutil, signal, subprocess, sys, time
+import json, os, re, shutil, subprocess, sys, time
 
 from .config import *         # paths, config.json, names and labels
 from .store import *          # state/ files and event feeds
 from .platform_mac import *   # Terminal windows, background claude runs
 from .budget import budget
-from .playbooks import parse_front, playbooks, write_directory
+from .playbooks import playbooks, write_directory
 from .cost import *           # reply costs from transcripts
 from .registry import *       # sessions, Workers, refresh()
 from .locks import *          # file locks
 from .history import *        # History rows, tidy(), the overlap check
-from .history import _words
 from .usage import *          # usage totals, shares, monthly alerts
 from .settings import *       # the Settings sheet
 from .context import *        # the context folder and its matcher
@@ -22,6 +21,8 @@ from .context import _slug
 from .plugins import *        # dashboard plugins
 from .workers import *        # spawn, stop, Worker updates
 from .workers import _notify_parent, _wake_parent
+from .ports import skill_dirs  # added plugins' skills folders, for Bob and drills
+from . import snapshots      # copies of files Workers change: changes / revert / accept
 
 CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "conductor")   # to re-run ourselves
 
@@ -29,25 +30,49 @@ CLI = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
 # ---------- commands ----------
 MAIN_FILE = "main.json"   # the main agent's Terminal window id, and its status line when `say` runs outside a session
 
+def _main_launch(first=None):
+    """(env, claude arguments) for the main agent: his model from Settings, his manual, and the added plugins' skills
+    (socratic-tutor...). The dashboard's window and the shell wrapper (`start --here`) both use this."""
+    model, name = main_model(), MN()
+    env = {"CONDUCTOR_ROLE": "main", "CONDUCTOR_RANK": 0, "CONDUCTOR_HOME": HOME, "CONDUCTOR_NAME": name}
+    args = (["--model", model, "-n", name, "--append-system-prompt-file", os.path.join(HOME, "CONDUCTOR.md")]
+            + [a for sd in skill_dirs() for a in ("--plugin-dir", sd)] + ([first] if first else []))
+    return env, args
+
 def _open_main(cwd, first=None, activate=True):
     """Open the main agent (Bob, on his model from Settings) in a new Terminal window, with `first` as its first message if given."""
     model, name = main_model(), MN()
-    script = launch_script("main", cwd, {"CONDUCTOR_ROLE": "main", "CONDUCTOR_RANK": 0, "CONDUCTOR_HOME": HOME, "CONDUCTOR_NAME": name},
-                           ["--model", model, "-n", name, "--append-system-prompt-file", os.path.join(HOME, "CONDUCTOR.md")]
-                           + ([first] if first else []), name)
+    env, args = _main_launch(first)
+    script = launch_script("main", cwd, env, args, name)
     win = open_terminal(script, activate=activate)
+    if win is None: die("Terminal didn't open. Allow it in System Settings > Privacy & Security > Automation (let Claude Dashboard or your terminal control Terminal), then try again.")
     write_json(os.path.join(d(), MAIN_FILE), {"say": "Starting up", "updated": time.time(), "window_id": win, "cwd": cwd})
     log_event("main", f"{name} started in {short_path(cwd)} on {model_label(model)}", name, MAIN_COLOR)
     return model
 
+def main_starting():
+    """True for 45 s after a new main agent's window opened, until its session registers: a second click mustn't open
+    a second one."""
+    st = read_json(os.path.join(d(), MAIN_FILE), {}) or {}
+    return st.get("say") == "Starting up" and time.time() - (st.get("updated") or 0) < 45 and not live_main()
+
 def cmd_start(a):
-    """start [dir]: open the main agent in a new Terminal window, or bring it forward if it's already open."""
+    """start [dir]: open the main agent in a new Terminal window, or bring it forward if it's already open.
+        start --here: run him in this terminal instead (the claude shell wrapper uses this once it has checked he isn't open)."""
+    if "--here" in a:
+        env, args = _main_launch()
+        sys.stdout.flush()
+        from .platform_mac import own_bin_first
+        os.execvpe("claude", ["claude"] + args, {**os.environ, **{k: str(v) for k, v in env.items()}, "PATH": own_bin_first()})
     refresh()
     m = live_main()
     if m:
         print(f"{m.get('name') or MN()} is already open. Bringing it forward.")
         if not focus_tty(m.get("pid")): focus_window((read_json(os.path.join(d(), MAIN_FILE), {}) or {}).get("window_id"))
         return
+    if main_starting():
+        focus_window((read_json(os.path.join(d(), MAIN_FILE), {}) or {}).get("window_id"))
+        print(f"{MN()} is starting up already. Bringing its window forward."); return
     cwd = os.path.abspath(os.path.expanduser(a[0])) if a else os.path.expanduser("~")
     if not os.path.isdir(cwd): die(f"No such folder: {cwd}.")
     model = _open_main(cwd)
@@ -74,20 +99,36 @@ def cmd_claim(a):
         print(f"Note: this session is on {model_label(s['model'])}; {MN()}'s model in Settings is {model_label(main_model())}. Switch with /model if you like.")
 
 def cmd_spawn(a):
-    """spawn <playbook> "<task>" [--model m] [--dir path] [--files a,b] [--terminal] [--force]: start a Worker.
+    """spawn <playbook> "<task>" [--model m] [--dir path] [--files a,b] [--terminal] [--force] [--suggest-only]: start a Worker.
         Headless by default (runs in the background, no window, exits when done). --terminal opens a visible window instead.
+        --suggest-only: no files in scope, Edit/Write tools off, brief suggestions in its report only (never above Sonnet).
         The main agent and Steve share one pool: when it's full, wait for a Worker to finish or kill one."""
     opts, pos, i = {}, [], 0
     while i < len(a):
-        if a[i].startswith("--") and a[i] not in ("--force", "--terminal"):
+        if a[i].startswith("--") and a[i] not in ("--force", "--terminal", "--suggest-only"):
             opts[a[i][2:]] = a[i + 1] if i + 1 < len(a) else ""; i += 2
         else:
-            if a[i] not in ("--force", "--terminal"): pos.append(a[i])
+            if a[i] not in ("--force", "--terminal", "--suggest-only"): pos.append(a[i])
             i += 1
     if len(pos) < 2: die('Usage: conductor spawn <playbook> "<task>" [--model sonnet] [--dir path] [--files a,b]')
+    if "model" in opts:
+        if not opts["model"]: die("--model needs a name, e.g. --model sonnet")
+        opts["model"], why = checked_model(opts["model"])
+        if why: die(why)
+    if opts.get("dir") is not None and opts.get("dir") != "" and not os.path.isdir(os.path.expanduser(opts["dir"])):
+        die(f"--dir {opts['dir']} isn't a folder.")
     pb_id, task = pos[0], " ".join(pos[1:])
     pb = next((p for p in playbooks() if p["id"] == pb_id), None)
-    if not pb: die(f"No playbook '{pb_id}'. Options: " + ", ".join(p["id"] for p in playbooks()))
+    if not pb:
+        from .ports import installed
+        owner = next((p for p in installed() if os.path.isfile(os.path.join(p["dir"], "playbooks", pb_id, "PLAYBOOK.md"))), None)
+        if owner: die(f"{pb_id} is part of {owner['manifest'].get('name', owner['id'])}, which isn't added: conductor plugins add {owner['id']}")
+        die(f"No playbook '{pb_id}'. Options: " + ", ".join(p["id"] for p in playbooks()))
+    with dir_lock(os.path.join(d(), "spawn.lock"), wait=30, stale=60):   # the cap check and the new record happen as one step, so spawns at
+        _spawn_locked(a, opts, pb_id, task)          # the same moment can't all slip past the cap
+
+
+def _spawn_locked(a, opts, pb_id, task):
     refresh()
     b = budget()
     live = live_workers()
@@ -105,7 +146,7 @@ def cmd_spawn(a):
             "Finish or kill one first, or add --force if it's clearly worth it.")
     do_spawn({"playbook": pb_id, "task": task, "model": opts.get("model"), "files": opts.get("files") or "",
               "dir": opts.get("dir") or me.get("cwd") or os.getcwd(), "headless": "--terminal" not in a, "parent": parent,
-              "task_id": task_id})
+              "task_id": task_id, "suggest_only": "--suggest-only" in a})
 
 
 def cmd_list(a):
@@ -138,39 +179,123 @@ def cmd_list(a):
 def cmd_kill(a):
     """kill <id>|all: stop a Worker (and close its window if it has one)."""
     if not a: die("Usage: conductor kill <worker id>|all")
-    targets = [w for w in workers() if w.get("status") in ("starting", "working", "idle", "done")] if a[0] == "all" else [get_worker(a[0])]
+    refresh()   # a stale pid on a finished Worker is cleared first, so a recycled pid is never stopped
+    if a[0] == "all":   # running ones, ones waiting on an answer, and finished ones whose process is still exiting
+        targets = [w for w in workers() if w.get("status") in ("starting", "working", "idle", "needs_you")
+                   or (w.get("status") == "done" and w.get("pid") and alive(w["pid"]))]
+        if not targets: print("No Workers running."); return
+    else: targets = [get_worker(a[0])]
     for w in targets:
-        if w.get("pid") and alive(w["pid"]):
-            try:
-                if w.get("headless"): os.killpg(os.getpgid(int(w["pid"])), signal.SIGTERM)
-                else: os.kill(int(w["pid"]), signal.SIGTERM)
-            except Exception: pass
-            for _ in range(10):
-                if not alive(w["pid"]): break
-                time.sleep(0.3)
-            if alive(w["pid"]):
-                try: os.kill(int(w["pid"]), signal.SIGKILL)
-                except Exception: pass
-        time.sleep(0.3)
-        if not w.get("headless"): close_window(w.get("window_id"))
-        release_locks(w.get("session_id"))
-        if w.get("status") != "done": w["status"] = "stopped"
-        w["ended_at"], w["pid"] = time.time(), None
-        save_worker(w)
+        finished = w.get("status") == "done"
+        stop_worker(w)
         log_event("kill", f"{w['id']} closed", w["id"], w.get("color", ""))
-        task_event(w.get("task_id"), f"{w['id']} was stopped before it finished")
+        if not finished: task_event(w.get("task_id"), f"{w['id']} was stopped before it finished")
         print(f"Closed {w['id']}.")
+
+def _plural(n, word): return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def _worker_known(wid):
+    """Is there (or was there) a Worker with this id: on the dashboard, in history, or with saved copies?"""
+    if os.path.exists(os.path.join(STATE, "workers", wid + ".json")) or os.path.isdir(snapshots.folder(wid)): return True
+    try:
+        for line in lines(os.path.join(STATE, "history.jsonl")):
+            if f'"id": "{wid}"' in line: return True
+    except OSError: pass
+    return False
+
+
+def _snap_args(a, usage):
+    """(worker id, file or None, flags) for changes/revert/accept; dies when that Worker has no saved copies."""
+    flags = {x for x in a if x.startswith("--")}; pos = [x for x in a if not x.startswith("--")]
+    if not pos or not re.fullmatch(r"w\d+", pos[0]): die(f"Usage: conductor {usage}")
+    wid, which = pos[0], (" ".join(pos[1:]) or None)
+    if not snapshots.entries(wid):
+        if not _worker_known(wid): die(f"No Worker {wid}. See `conductor list`.")
+        die(f"Nothing saved for {wid}: it changed no files, or its changes were already accepted or cleared.")
+    if which and not snapshots.pick(wid, which): die(f"{wid} didn't change a file called {which}. See `conductor changes {wid}`.")
+    return wid, which, flags
+
+
+def _running(wid):
+    refresh()
+    w = read_json(os.path.join(d("workers"), wid + ".json"), {}) or {}
+    return w, w.get("status") in ("starting", "working", "idle") or alive(w.get("pid"))
+
+
+def cmd_changes(a):
+    """changes [<worker id>] [--json]: what a Worker changed in its files, with a diff for text and Word files
+        (originals are kept from its first edit; `revert` puts them back, `accept` keeps its edits). With no id: the
+        Workers whose changes are waiting for review."""
+    if not [x for x in a if not x.startswith("--")]:
+        on_board = {w["id"]: w for w in workers()}
+        wait = snapshots.waiting()
+        old = _archived(*[w for w in wait if w not in on_board])
+        rows = [{"id": wid, "reviewable": n, "role": (on_board.get(wid) or old.get(wid) or {}).get("role") or "Worker"}
+                for wid, n in wait.items()]
+        if "--json" in a: print(json.dumps(rows)); return
+        if not rows: print("No Worker has changes waiting for review."); return
+        for r in rows: print(f"  {r['id']:<5} {r['role']:<22} {_plural(r['reviewable'], 'file')} (conductor changes {r['id']})")
+        return
+    wid, _, flags = _snap_args(a, "changes <worker id> [--json]")
+    files = [snapshots.file_report(wid, e) for e in snapshots.entries(wid)]
+    w, running = _running(wid)
+    if "--json" in flags:
+        print(json.dumps({"worker": wid, "role": w.get("role", ""), "running": running, "files": files,
+                          "changed": sum(f["changed"] for f in files)})); return
+    print(f"{wid}: {sum(f['changed'] for f in files)} of {_plural(len(files), 'file')} changed" + (" (still running)" if running else ""))
+    for f in files:
+        print(f"\n{short_path(f['path'])}: {f['summary']}")
+        if f["diff"]: print(f["diff"])
+
+def cmd_revert(a):
+    """revert <worker id> [file] [--force] [--undo]: put a Worker's files back as they were before it (deletes files it
+        created). Its version is kept, so --undo brings it back (a file changed since the revert needs --force, and that
+        version is kept too). Refused while the Worker is running, unless --force."""
+    wid, which, flags = _snap_args(a, "revert <worker id> [file] [--force] [--undo]")
+    w, running = _running(wid)
+    if running and "--force" not in flags:
+        die(f"{wid} is still running and may change the files again. Stop it first (`conductor kill {wid}`), or add --force.")
+    lines_ = snapshots.revert(wid, which, undo="--undo" in flags, force="--force" in flags)
+    print("\n".join(lines_) or "Nothing to undo.")
+    if lines_: log_event("revert", f"{wid}'s edits " + ("restored" if "--undo" in flags else "reverted") + f": {'; '.join(lines_)[:200]}", wid, w.get("color", ""))
+
+def cmd_accept(a):
+    """accept <worker id> [file] [--force]: keep a Worker's edits and delete the copies saved for review. Refused while
+        the Worker is running, unless --force."""
+    wid, which, flags = _snap_args(a, "accept <worker id> [file] [--force]")
+    _, running = _running(wid)
+    if running and "--force" not in flags:
+        die(f"{wid} is still running and may change the files again. Stop it first (`conductor kill {wid}`), or add --force.")
+    n = snapshots.accept(wid, which)
+    print(f"Kept {wid}'s edits to {_plural(n, 'file')}.")
+
+
+def _archived(*wids):
+    """Cleared Workers' last History rows, {id: row}, read in one pass: their role and owner, for review_waiting."""
+    want, rows = set(wids), {}
+    if not want: return rows
+    try:
+        for line in lines(os.path.join(STATE, "history.jsonl")):
+            m = re.search(r'"id": "(w\d+)"', line)
+            if not m or m.group(1) not in want: continue
+            try: h = json.loads(line)
+            except ValueError: continue
+            if isinstance(h, dict) and h.get("id") in want: rows[h["id"]] = h
+    except OSError: pass
+    return rows
 
 def cmd_focus(a):
     """focus <worker id>|<session id>|main: bring that Terminal window or tab to the front."""
     if not a: die("Usage: conductor focus <worker id>|<session id>|main")
-    s = read_json(os.path.join(d("sessions"), a[0] + ".json"))
+    s = read_json(os.path.join(d("sessions"), a[0] + ".json"), {})
     if s:   # a session id (the dashboard's clickable "Needs you")
         if not focus_tty(s.get("pid")): die("Couldn't find that session's Terminal tab.")
         return
     if a[0] in ("main", "conductor"):   # "conductor": the app before 2026-12-18
         m = live_main()
         if m and focus_tty(m.get("pid")): return
+        if not m and not main_starting(): die(f"{MN()} isn't open. Open it with `conductor start`.")
         focus_window((read_json(os.path.join(d(), MAIN_FILE), {}) or {}).get("window_id")); return
     w = get_worker(a[0])
     if w.get("headless"): die(f"{w['id']} runs in the background, so there's no window. Its report: state/results/{w['id']}.md")
@@ -186,33 +311,38 @@ def _worker_from_args(a):
 def cmd_done(a):
     """done [id] "<summary>": a worker marks its task finished (its report goes in state/results/<id>.md)."""
     w, rest = _worker_from_args(a)
-    w["status"], w["summary"], w["finished_at"] = "done", " ".join(rest)[:300], time.time()
+    w["status"], w["finished_at"] = "done", time.time()
+    w["summary"] = (" ".join(rest).strip() or w.get("summary") or "")[:300]   # a bare `done` keeps the summary it had
     save_worker(w)
     release_locks(w.get("session_id"))
     log_event("done", f"{w['id']} finished: {w['summary']}", w["id"], w.get("color", ""))
     _notify_parent(w, f"[Worker end] {w['id']} finished: {w['summary']} Report: {os.path.join(STATE, 'results', w['id'] + '.md')}")
     _wake_parent(w)
-    print(f"Marked {w['id']} done. Whoever started you has been told; stop here.")
+    print(f"Marked {w['id']} done. " + ("Whoever started you has been told; stop here." if w.get("parent")
+          else "The dashboard shows your report; stop here."))
 
 def cmd_tell(a):
     """tell <id> "<message>": follow-up for a finished background Worker. It resumes its own session, so its context is
         cached and cheap. (For a Worker in a Terminal window, use SendMessage instead.)"""
     if len(a) < 2: die('Usage: conductor tell <worker id> "<message>"')
-    w = get_worker(a[0]); msg = " ".join(a[1:])
+    force = "--force" in a
+    w = get_worker(a[0]); msg = " ".join(x for x in a[1:] if x != "--force").strip()
+    if not msg: die('Usage: conductor tell <worker id> "<message>"')
     if not w.get("headless"):
         die(f"{w['id']} runs in a Terminal window. Use your SendMessage tool to \"{w['id']} · {w['role']}\" instead.")
     if w.get("pid") and alive(w["pid"]): die(f"{w['id']} is still working. Wait for it to finish (or kill it), then tell it.")
     if not w.get("session_id"): die(f"{w['id']} never started a session, so there's nothing to resume. Spawn a new Worker.")
     refresh(); b = budget()
     live = [x for x in workers() if x.get("status") in ("starting", "working", "idle")]
-    if len(live) >= b["max_workers"] or (len(live) >= b["cap"] and "--force" not in a):
+    if len(live) >= b["max_workers"] or (len(live) >= b["cap"] and not force):
         die(f"Worker cap reached ({len(live)} running; {b['mode']} allows {b['cap']}, hard max {b['max_workers']}).")
     env = {"CONDUCTOR_ROLE": "worker", "CONDUCTOR_WORKER": w["id"], "CONDUCTOR_RANK": w["rank"], "CONDUCTOR_HOME": HOME}
     msg += f"\n\nWhen finished, update your report at {os.path.join(STATE, 'results', w['id'] + '.md')} and run `conductor done \"<summary>\"` again."
     w["pid"] = run_headless(w["id"], w["dir"], env, ["--model", w["model"], "--resume", w["session_id"]]
                             + (["--disable-slash-commands"] if w.get("skills_off") else [])
-                            + (["--plugin-dir", w["plugin_dir"]] if w.get("plugin_dir") else []) + ["-p", msg])
-    w.update({"status": "working", "summary": "", "ended_at": None})
+                            + (["--plugin-dir", w["plugin_dir"]] if w.get("plugin_dir") else [])
+                            + (["--disallowedTools", ",".join(SUGGEST_DENY)] if w.get("suggest_only") else []) + ["-p", msg])
+    w.update({"status": "working", "summary": "", "ended_at": None, "told_at": time.time()})
     save_worker(w)
     sp = os.path.join(d("sessions"), w["session_id"] + ".json")  # same session id: reopen its record
     s = read_json(sp)
@@ -264,10 +394,17 @@ def cmd_teach(a):
         with open(os.path.join(dpath, "README.md"), "w") as f:
             f.write(f"# {new_name.strip() or use}\n\nUse for: {use}\nKind: {kind}\n\nExamples dropped on the dashboard. "
                     "Learn turns them into NOTES.md, which Workers read for tasks that match the line above.\n")
-    for f in files: shutil.copy2(f, os.path.join(dpath, os.path.basename(f)))
+    for f in files:   # a file with the same name already there is kept: the new one gets " (2)", " (3)"...
+        base, ext = os.path.splitext(os.path.basename(f)); dest, n = os.path.join(dpath, base + ext), 2
+        while os.path.exists(dest): dest = os.path.join(dpath, f"{base} ({n}){ext}"); n += 1
+        shutil.copy2(f, dest)
     log_event("teach", f"{len(files)} example(s) added to \"{label[:80]}\"", "Style", "#C9A227")
     print(f"Copied {len(files)} file(s) to {short_path(dpath)} (originals untouched).")
-    cmd_learn([slug])
+    if not next((e for e in examples_status() if e["kind"] == slug), {}).get("learn", True):
+        print("That section is read as is (no notes to learn)."); return
+    try: cmd_learn([slug])
+    except SystemExit as e:   # the copy worked; only the learning Worker couldn't start (pool full): not a failure
+        if e.code: print("Learning will start when a Worker slot frees up: run `conductor learn` then.")
 
 def cmd_examples(a):
     """examples: what's in context/ (your work samples and context) and whether it's been learned."""
@@ -276,34 +413,121 @@ def cmd_examples(a):
     words = {"learned": "learned ✓", "stale": "new files, run `conductor learn`", "ready": "files added, run `conductor learn`",
              "notes": "notes only (no example files)", "empty": "empty, add examples", "context": "context files (read as is)"}
     print(f"Context folder: {short_path(EXAMPLES)}")
-    for e in st: print(f"  {e['kind']:<19} {e['files']} file(s) · {words[e['state']]}")
+    for e in st: print(f"  {e['kind']:<19} {_plural(e['files'], 'file')} · {words[e['state']]}")
 
 def cmd_learn(a):
-    """learn [section ...]: distill new work examples into each folder's NOTES.md (one Worker per folder)."""
-    st = [e for e in examples_status() if e["state"] in ("ready", "stale") and (not a or e["kind"] in a)]
+    """learn [section ...] [--force]: distill new work examples into each folder's NOTES.md (one Worker per folder).
+        A named section is relearned when its notes are old or long too (`conductor context health`).
+        --force starts them even when the budget cap is reached."""
+    want = [x for x in a if x != "--force"]
+    st = [e for e in examples_status() if (e["state"] in ("ready", "stale") or (e["kind"] in want and e.get("can_learn")))
+          and (not want or e["kind"] in want)]
+    if not want:   # a folder with too many samples would overflow the Learn Worker: only learned when named
+        skipped = [e for e in st if e.get("health") == "too many samples"]
+        for e in skipped:
+            print(f"Skipped {e['kind']}: {e['health_reason']} (`conductor learn {e['kind']}` learns it anyway.)")
+        st = [e for e in st if e not in skipped]
+        if skipped and not st: return
     if not st: print("Nothing new to learn. Add files to " + short_path(EXAMPLES) + " first."); return
+    busy = {w.get("dir") for w in live_workers() if w.get("playbook") == "learn-style"}
     for e in st:
+        if e["path"] in busy: print(f"{e['kind']} is already being learned."); continue
+        style = refresh_style(e["path"])   # fonts and sizes measured by a script first (no model): style.json
+        if style: print(style)
+        styled = (" style.json there already holds the measured fonts and sizes: don't repeat them in NOTES.md."
+                  if os.path.exists(os.path.join(e["path"], "style.json")) else "")
+        tighten = (f" NOTES.md is {e['notes_words']:,} words now: cut it back to the playbook's limit, keeping the rules that matter most."
+                   if e.get("health") == "long" else "")
         cmd_spawn(["learn-style", f"Learn from the examples in {e['path']} and write or update {e['path']}/NOTES.md. "
-                                  f"Start NOTES.md with the line `Use for: {e['desc']}`.",
+                                  f"Start NOTES.md with the line `Use for: {e['desc']}`.{styled}{tighten}",
                    "--files", os.path.join(e["path"], "NOTES.md"), "--dir", e["path"]] + (["--force"] if "--force" in a else []))
 
+def cmd_recap(a):
+    """recap [--json]: the last 7 days in a few lines (what the dashboard's Friday notification says)."""
+    r = recap()
+    if "--json" in a: print(json.dumps(r)); return
+    print(r["text"])
+
+def cmd_context(a):
+    """context health [--json]: each context folder's health (empty, not learned, out of date, long notes, too many
+        samples) with one reason, and how many need attention."""
+    if not a or a[0] != "health": die("Usage: conductor context health [--json]")
+    st = examples_status()
+    rows = [{k: e.get(k) for k in ("kind", "title", "path", "learn", "files", "size", "has_notes", "notes_words",
+                                  "notes_age_days", "health", "health_reason", "can_learn")} for e in st]
+    summary = health_summary(st)
+    if "--json" in a: print(json.dumps({"summary": summary, "folders": rows})); return
+    print(f"Context folder: {short_path(EXAMPLES)} · {summary['text']}")
+    for e in rows:
+        why = re.sub(r"[Cc]lick Learn", f"run `conductor learn {e['kind']}`", e["health_reason"] or "")
+        why = re.sub(r"(^|\. )run `", lambda m: m.group(1) + "Run `", why)   # a new sentence starts with a capital
+        print(f"  {e['kind']:<19} {e['health']:<17} {why}".rstrip()
+              + (f"  (conductor learn {e['kind']})" if e["can_learn"] and "conductor learn" not in why else ""))
+
 def cmd_usage(a):
-    """usage: spending and tokens (window, today, week, month, year), the last 14 days, and what each Worker cost."""
+    """usage [--json] | usage --by-plugin [--days 7] [--json]: spending and tokens (window, today, week, month, year), the
+        last 14 days, and what each Worker cost; --by-plugin: cost, Workers, tokens and saved vs Opus per plugin."""
+    if "--by-plugin" in a:
+        try: days = float(a[a.index("--days") + 1]) if "--days" in a else 7
+        except (IndexError, ValueError): die("Use --days <number>, e.g. --days 7.")
+        if days <= 0: die("Use --days <number>, e.g. --days 7.")
+        u = by_plugin(days)
+        if "--json" in a: print(json.dumps(u)); return
+        print(f"Last {days:g} days by plugin:")
+        for g in u["groups"]:
+            print(f"  {g['name']:<18} ${g['cost']:>8,.2f}  {g['workers']:>4} Worker{' ' if g['workers'] == 1 else 's'}  {g['tokens']:>12,} tokens  saved ${g['saved']:,.2f} vs Opus")
+        if not u["groups"]: print("  Nothing ran.")
+        t = u["total"]
+        print(f"  {'Total':<18} ${t['cost']:>8,.2f}  {t['workers']:>4} Worker{' ' if t['workers'] == 1 else 's'}  {t['tokens']:>12,} tokens  saved ${t['saved']:,.2f} vs Opus")
+        return
     u = usage_summary()
     if "--json" in a: print(json.dumps(u)); return
     for k in ("window", "today", "week", "month", "year"):
         print(f"  {k:<7} ${u['totals'][k]['cost']:>9,.2f}  {u['totals'][k]['tokens']:>12,} tokens")
     print(f"Workers today: ${u['workers_cost']:.2f} (saved ${u['workers_saved']:.2f} vs running them on Opus)")
 
+def _drop_to_worker(tid, note, files):
+    """2026-12-18: a drop that clearly asks for one small check (core/drop_rules.py) goes straight to a suggestions-only
+    Inbox Worker, never waking or costing the main agent. Returns the line to print, or None (it goes to the main
+    agent: no rule fits, routing is off, or the Worker cap is full)."""
+    from .drop_rules import match
+    pbs = {p["id"]: p for p in playbooks()}
+    rule, _why = match(note, files, set(pbs))
+    if not rule: return None
+    pb = pbs[rule["playbook"]]
+    task = (f'The user dropped {"this file" if len(files) == 1 else "these files"} on the dashboard and asked: "{note}"\n'
+            + "".join(f"- {f}\n" for f in files) + f"\n{rule.get('ask') or ''}").strip()
+    with dir_lock(os.path.join(d(), "spawn.lock"), wait=30, stale=60):   # same lock as `spawn`: the cap check and the record are one step
+        b, live = budget(), live_workers()
+        if len(live) >= min(b["cap"], b["max_workers"]): return None   # full: the main agent gets it as before
+        wid = do_spawn({"playbook": pb["id"], "task": task, "model": rule.get("model"), "files": "", "parent": None,
+                        "dir": os.path.dirname(files[0]), "headless": True, "task_id": tid, "suggest_only": True,
+                        "suggest_how": rule.get("how")})
+    label = rule.get("label") or ("the " + pb.get("role", pb["id"]))
+    w = get_worker(wid)
+    write_json(os.path.join(d("inbox"), tid + ".json"),
+               {"id": tid, "files": files, "note": note, "created": time.time(), "status": "worker", "to": "worker",
+                "to_name": pb.get("role", pb["id"]), "delivered": True,   # never handed to the main agent
+                "route": {"rule": rule["name"], "playbook": pb["id"], "worker": wid, "suggest_only": True}})
+    task_event(tid, f"Sent straight to {label} ({wid}, {model_label(w.get('model'))}, suggestions only) by the "
+                    f"'{rule['name']}' drop rule; {MN()} wasn't involved.")
+    one = "file" if len(files) == 1 else "files"
+    return f"Got it ({tid}). Sent to {label} (suggestions only). It won't change your {one}; see History when it's done."
+
 def cmd_drop(a):
-    """drop [--note "what you want done"] [file...]: hand a task (files, typed text, or both) to the main agent. Open:
-        it arrives with its next prompt or tool use (and a line is typed into its Terminal if it's idle). Closed: it
-        opens with the task as its first message. No model call decides anything here."""
-    note, files, i = "", [], 0
+    """drop [--note "what you want done"] [--to-bob] [file...]: hand a task (files, typed text, or both) to the main
+        agent. Open: it arrives with its next prompt or tool use (and a line is typed into its Terminal if it's idle).
+        Closed: it opens with the task as its first message. No model call decides anything here.
+        Files plus a note that clearly asks for one small check ("proofread this" on a .docx) go straight to a
+        suggestions-only Worker instead (core/drop_rules.py; config drop_rules_enabled). --to-bob always sends it to him."""
+    note, files, i, to_bob = "", [], 0, False
     while i < len(a):
         if a[i] == "--note": note = a[i + 1] if i + 1 < len(a) else ""; i += 2
+        elif a[i] == "--to-bob": to_bob = True; i += 1
         else: files.append(os.path.abspath(os.path.expanduser(a[i]))); i += 1
+    missing = [f for f in files if not os.path.exists(f)]
     files, note = [f for f in files if os.path.exists(f)], note.strip()
+    if missing: print("Skipped (not found): " + ", ".join(os.path.basename(f) for f in missing), file=sys.stderr)
     if not files and not note: die("Drop at least one file that exists, or type what you want done (--note).")
     n = len(os.listdir(d("inbox"))) + 1
     tid = f"t{n}"
@@ -313,12 +537,17 @@ def cmd_drop(a):
     task = {"id": tid, "files": files, "note": note, "created": time.time(), "status": "assigned",
             "to": m["id"] if m else "main", "to_name": (m or {}).get("name") or MN(), "delivered": False}
     log_event("drop", (f"Dropped {len(files)} file(s)" if files else "Typed a task") + (f": {note[:100]}" if note else ""), "Inbox", MAIN_COLOR)
+    routed = None if to_bob or not files else _drop_to_worker(tid, note, files)
+    if routed: print(routed); return
     if m:   # the hook hands it over at its next prompt, tool use or stop
         write_json(os.path.join(d("inbox"), tid + ".json"), task)
-        idle = m.get("status") != "working"
-        if idle: type_into_terminal(m.get("pid"), f"New task {tid} from the dashboard. The details are attached; please handle it.")
-        print(f"Got it ({tid}). Sent to {task['to_name']}" + (", who was idle, so a line was typed into its Terminal." if idle else "; it sees it at its next step."))
+        # only at its prompt: one at a permission prompt ("waiting") must never get typed text, which could answer it
+        typed = m.get("status") == "idle" and type_into_terminal(m.get("pid"), f"New task {tid} from the dashboard. The details are attached; please handle it.")
+        print(f"Got it ({tid}). Sent to {task['to_name']}" + (", who was idle, so a line was typed into its Terminal." if typed else "; it sees it at its next step."))
         return
+    if main_starting():   # its window is opening: the hook hands this over as soon as its session is up (to: "main")
+        write_json(os.path.join(d("inbox"), tid + ".json"), task)
+        print(f"Got it ({tid}). {MN()} is starting up and gets it as soon as it's ready."); return
     task["delivered"] = True   # it's the first message, so the hook mustn't hand it over again
     write_json(os.path.join(d("inbox"), tid + ".json"), task)
     first = (f"New task {tid} from the user (dashboard): {note or 'no note, so infer the most useful job from the files'}\n"
@@ -346,7 +575,7 @@ def cmd_ask(a):
     subprocess.Popen([sys.executable, CLI, "_open_chat", w["id"]], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     print("A Terminal window will open for the user in this same session. End your turn now with a one-line note. "
-          "When he's there, restate in 1-2 lines what you were doing, ask the question, then finish the task with his answer.")
+          "When they're there, restate in 1-2 lines what you were doing, ask the question, then finish the task with their answer.")
 
 def cmd__open_chat(a):
     """(internal) once the asking Worker's background run ends, reopen its session in a Terminal for the user."""
@@ -359,16 +588,17 @@ def cmd__open_chat(a):
     env = {"CONDUCTOR_ROLE": "worker", "CONDUCTOR_WORKER": w["id"], "CONDUCTOR_RANK": w["rank"], "CONDUCTOR_HOME": HOME}
     title = f"{w['id']} · {w.get('role')} needs you"
     script = launch_script(w["id"] + "-chat", w["dir"], env,
-                           ["--resume", w["session_id"], "--model", w["model"], "-n", title,
-                            "the user is here now. In 1-2 lines, say what you were doing, then ask your question."], title)
+                           ["--resume", w["session_id"], "--model", w["model"]]   # the variadic deny list must not swallow the prompt
+                           + (["--disallowedTools", ",".join(SUGGEST_DENY)] if w.get("suggest_only") else []) + ["-n", title,
+                            "The user is here now. In 1-2 lines, say what you were doing, then ask your question."], title)
     w.update({"window_id": open_terminal(script, activate=True), "headless": False, "pid": None})
     save_worker(w)
     log_event("ask", f"Opened a Terminal so you can answer {w['id']}.", w["id"], w.get("color", ""))
 
 
 def dev_prompt(text, log_text=None):
-    """Steve's special case (the user's ask, 2026-12-05): every prompt for them shows his Terminal, never a background
-    run. Open: type it into his tab and bring the window forward (un-minimized). Closed: open them in a new front window
+    """Steve's special case (the user's ask, 2026-12-05): every prompt for him shows his Terminal, never a background
+    run. Open: type it into his tab and bring the window forward (un-minimized). Closed: open him in a new front window
     with it as his first message. Returns what happened, for the caller to print."""
     refresh()
     dv = live_dev()
@@ -376,7 +606,10 @@ def dev_prompt(text, log_text=None):
         if not type_into_terminal(dv.get("pid"), " ".join(text.split("\n"))): die(f"{DN()} is open but his Terminal tab wasn't found.")
         focus_tty(dv.get("pid"))
         if log_text: log_event("dev", log_text, DN(), DEV_COLOR)
-        return f"Typed it into {DN()}'s Terminal and brought it forward" + (" (he's mid-task, so it's queued for his next turn)." if dv.get("status") == "working" else ".")
+        return f"Typed it into {DN()}'s Terminal and brought it forward" + (" (mid-task, so it's queued for the next turn)." if dv.get("status") == "working" else ".")
+    if dev_starting():   # the window is opening: a note reaches the new session at its first prompt or tool use
+        add_note(DN(), text, (my_session() or {}).get("name") or "someone")
+        return f"{DN()} is starting up; this arrives as a note once the session is ready."
     _open_dev(HOME, text)
     return f"Opened {DN()} in a new Terminal window with it as his first message."
 
@@ -385,13 +618,14 @@ def _open_dev(cwd, first=None):
     script = launch_script("dev", cwd, {"CONDUCTOR_ROLE": "dev", "CONDUCTOR_RANK": 0, "CONDUCTOR_HOME": HOME, "CONDUCTOR_NAME": DN()},
                            ["--model", model, "-n", DN(), "--append-system-prompt-file", os.path.join(STEVE_DIR, "STEVE.md"),
                             "--plugin-dir", os.path.join(STEVE_DIR, "plugins")] + ([first] if first else []), DN())
+    if open_terminal(script, activate=True) is None:   # a normal front window, never minimized or headless
+        die("Terminal didn't open. Allow it in System Settings > Privacy & Security > Automation (let Claude Dashboard or your terminal control Terminal), then try again.")
     write_json(os.path.join(d(), DEV_STARTING), {"t": time.time(), "cwd": cwd})
-    open_terminal(script, activate=True)   # a normal front window, never minimized or headless
     log_event("dev", f"Opening {DN()} (developer) in {short_path(cwd)} on {model_label(model)}" + (f" with: {first[:100]}" if first else ""), DN(), DEV_COLOR)
 
 def cmd_dev(a):
-    """dev [dir] [--ask "<the user's exact words>"]: open (or bring forward) Steve, the developer (Opus), in a Terminal. He edits
-        the dashboard app and fixes or restructures the core code (bin/conductor, hooks, app), with his own dev skills
+    """dev [dir] [--ask "<the user's exact words>"]: open (or bring forward) Steve, the developer (model: dev_model, else the main agent's), in a Terminal. He edits
+        the dashboard app and fixes or restructures the core code (core/, bin/conductor, hooks, the app), with his own dev skills
         (steve/plugins) and the shared Worker pool. --ask (the main agent, for coding requests) passes the user's words
         through unchanged: a new Steve gets them as his first message; an open one has them typed into his Terminal.
         Either way his Terminal comes to the front: Steve never runs in the background."""
@@ -409,6 +643,7 @@ def cmd_dev(a):
     dv = live_dev()
     if dv:
         focus_tty(dv.get("pid")); print(f"Brought {DN()} forward."); return
+    if dev_starting(): print(f"{DN()} is starting up already."); return
     cwd = os.path.abspath(os.path.expanduser(a[0])) if a else HOME
     if not os.path.isdir(cwd): die(f"No such folder: {cwd}. {DN()} wasn't opened.")
     _open_dev(cwd)
@@ -419,6 +654,8 @@ def cmd_drill(a):
         tailored to recruiting_track. It runs on the socratic-tutor skill, draws questions from the question banks in
         Technical Prep Items/ (only the parts that matter for the track) and saves levels to Technical Prep Items/Technical
         Prep.md. A folder's own Directory/Technical Prep.md, if any, adds its rules. Sonnet by default (Opus is costly)."""
+    if a and a[0] in ("-h", "--help", "help"):
+        print(cmd_drill.__doc__.replace("\n        ", "\n")); return
     model = "sonnet"
     if "--model" in a:
         i = a.index("--model"); model = a[i + 1] if i + 1 < len(a) else model; a = a[:i] + a[i + 2:]
@@ -428,7 +665,8 @@ def cmd_drill(a):
     if not folder or not os.path.isdir(folder) or not track:
         die("Say what you're recruiting for first: open Recruiting in the Plugins menu, or run "
             "`conductor plugins setup recruiting --track \"<e.g. Investment banking>\" [--folder <your recruiting folder>]`.")
-    model = resolve_model(model)
+    model, why = checked_model(model)
+    if why: die(why)
     prep = os.path.join(folder, "Technical Prep Items")
     banks = sorted(f for f in os.listdir(prep) if not f.startswith((".", "~$")) and f != "Technical Prep.md"
                    and os.path.isfile(os.path.join(prep, f))) if os.path.isdir(prep) else []
@@ -441,7 +679,8 @@ def cmd_drill(a):
              + "Start with spaced review from the redo list, then "
              + (f"work this area. Area: {area}." if area else "take the area furthest below its target.")
              + " Save state to the tracker when we finish.")
-    script = launch_script("drill", folder, {"CONDUCTOR_HOME": HOME}, ["--model", model, "-n", "Technical prep", first], "Technical prep")
+    script = launch_script("drill", folder, {"CONDUCTOR_HOME": HOME}, ["--model", model, "-n", "Technical prep"]
+                           + [a for sd in skill_dirs(only={"recruiting"}) for a in ("--plugin-dir", sd)] + [first], "Technical prep")
     open_terminal(script, activate=True)
     log_event("drill", f"Technical prep drill opened on {model_label(model)}" + (f": {area}" if area else ""), "Recruiting", SOLO_COLOR)
     print(f"Opened a technical prep session ({model_label(model)}) in {short_path(folder)}" + (f" on {area}." if area else "."))
@@ -451,9 +690,16 @@ def cmd_progress(a):
     w, rest = _worker_from_args(a)
     w["progress"] = " ".join(rest)[:200]; save_worker(w)
     log_event("progress", f"{w['id']}: {w['progress']}", w["id"], w.get("color", ""))
-    if w["progress"].lower().startswith("starting"):   # t68: start updates go to the parent; other progress notes stay dashboard-only
-        _notify_parent(w, f"[Worker start] {w['id']}: {w['progress']}")
+    # 2026-12-18: progress notes, "Starting: …" included, stay on the dashboard (feed + the Worker's line). Only its end
+    # (`done`) and questions reach the parent, so start notes no longer cost Bob or Steve context tokens.
     print("Noted.")
+
+def cmd__final_report(a):
+    """(internal) the hook starts this when the main agent ends a work turn without a final report: one Haiku call
+    turns his last reply into one (core/outcome.py)."""
+    if len(a) < 2: return
+    from .outcome import run
+    run(a[0], a[1])
 
 def cmd_say(a):
     """say "<what you're doing>": the main agent's (or Steve's) status line on the dashboard."""
@@ -472,9 +718,9 @@ def cmd_budget(a):
     print(f"{b['mode'].upper()}: {b['why']}. Up to {b['cap']} live worker(s).")
 
 def cmd_playbooks(a):
-    """playbooks [--write]: print the playbook directory (--write regenerates DIRECTORY.md)."""
+    """playbooks [--write]: regenerate DIRECTORY.md from the playbooks and print it (--write does the same; kept for old notes)."""
     write_directory()
-    print(open(os.path.join(PLAYBOOKS, "DIRECTORY.md")).read())
+    print(read_text(os.path.join(PLAYBOOKS, "DIRECTORY.md")))
 
 
 def cmd_tools(a):
@@ -482,11 +728,12 @@ def cmd_tools(a):
         Word and deck checks, PDF lookup, topic indexes, quotes) without a model. Run one before doing that job by hand."""
     from .ports import added, core_tools, tools as plugin_tools
     rows = [{"plugin": "", "path": p, "usage": u} for p, u in core_tools()]
-    rows += [{"plugin": m["id"], "path": p, "usage": u} for m in added() for p, u in plugin_tools(m["id"])]
+    rows += [{"plugin": m["id"], "plugin_name": m["manifest"].get("name", m["id"]), "path": p, "usage": u}
+             for m in added() for p, u in plugin_tools(m["id"])]
     if "--json" in a: print(json.dumps(rows, indent=1)); return
     if not rows: print("No tools yet."); return
     for r in rows:
-        print(f"python3 \"{r['path']}\"" + (f"  [{r['plugin']} plugin]" if r["plugin"] else ""))
+        print(f"python3 \"{r['path']}\"" + (f"  [{r['plugin_name']} plugin]" if r["plugin"] else ""))
         print(f"    {r['usage']}")
 
 
@@ -498,10 +745,12 @@ def cmd_models(a):
     data = refresh() if "--refresh" in a or ("--if-stale" in a and stale()) else cached()
     if "--json" in a: print(json.dumps({**data, "usable": usable()})); return
     if data.get("error"): print(data["error"])
+    failed = bool(data.get("error")) and "--refresh" in a
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(data["checked"])) if data.get("checked") else "never (run conductor models --refresh)"
     print(f"Checked: {when}")
     print("Can use: " + ", ".join(model_label(m) for m in usable()))
     if data.get("unavailable"): print("Not on this login: " + ", ".join(model_label(m) for m in data["unavailable"]))
+    if failed: sys.exit(1)   # the check couldn't run (not logged in?): install.sh says what to do
 
 
 def cmd_locks(a):
@@ -516,8 +765,8 @@ def cmd_unlock(a):
     if a[0] == "all":
         for fn in os.listdir(d("locks")): os.remove(os.path.join(STATE, "locks", fn))
     else:
-        try: os.remove(lock_path(os.path.abspath(os.path.expanduser(a[0]))))
-        except OSError: pass
+        try: os.remove(lock_path(a[0]))
+        except OSError: print("That file wasn't locked."); return
     print("Unlocked.")
 
 def cmd_clear(a):
@@ -525,27 +774,33 @@ def cmd_clear(a):
         session's; the hook runs this when the main agent or Steve closes)."""
     n = 0
     parent = a[a.index("--parent") + 1] if "--parent" in a and a.index("--parent") + 1 < len(a) else None
+    if "--parent" in a and not parent: die("Usage: conductor clear [--parent <session id>]")   # never "everyone's" by accident
     for w in workers():
         if parent and w.get("parent") != parent: continue
         if w.get("status") in ("done", "exited", "stopped", "failed") and not alive(w.get("pid")):
-            archive_worker(w)
-            os.remove(os.path.join(STATE, "workers", w["id"] + ".json")); n += 1
+            src = os.path.join(STATE, "workers", w["id"] + ".json"); claimed = f"{src}.{os.getpid()}.archiving"
+            try: os.rename(src, claimed)   # claimed first, so a refresh running now can't archive it a second time
+            except OSError: continue
+            archive_worker(w); n += 1
+            try: os.remove(claimed)
+            except OSError: pass
             for p in (os.path.join(STATE, "logs", w["id"] + ".jsonl"), os.path.join(STATE, "run", w["id"] + ".prompt.md"),
                       os.path.join(STATE, "run", w["id"] + ".sh")):
                 if os.path.exists(p): os.remove(p)
-    print(f"Cleared {n} finished worker(s).")
+            if snapshots.nothing_to_review(w["id"]): snapshots.drop(w["id"])   # unreviewed edits keep theirs for 3 days
+    print(f"Cleared {n} finished Worker{'' if n == 1 else 's'}.")
 
 def cmd_note(a):
     """note <name> "<text>": leave a note for the main agent (by name, or "main") or for a Worker's owner. It's handed
         over with that session's next prompt or tool use, so nobody opens a session just to deliver it. A note for Steve
-        is typed into his Terminal (or opens them). `note` alone lists the notes still waiting."""
+        is typed into his Terminal (or opens him). `note` alone lists the notes still waiting."""
     nd = d("notes")
     if not a:
         any_ = False
         for fn in sorted(os.listdir(nd)):
             if fn.endswith(".json"):
                 for x in (read_json(os.path.join(nd, fn), []) or []):
-                    any_ = True; print(f"{fn[:-5]}: {x['text'][:160]} ({time.strftime('%-I:%M %p', time.localtime(x['t']))}, from {x.get('from', '?')})")
+                    any_ = True; print(f"{fn[:-5]}: {x['text'][:160]} ({clock(x.get('t') or 0)}, from {x.get('from', '?')})")
         if not any_: print("No notes waiting.")
         return
     if len(a) < 2: die('Usage: conductor note <name> "<text>"')
@@ -555,10 +810,7 @@ def cmd_note(a):
     who = (me or {}).get("name") or "someone"
     if name.lower() == DN().lower():   # Steve's special case (2026-12-05): a note is a prompt, so it shows his Terminal now
         print(dev_prompt(f"[Note from {who}] {text}", f"Note for {DN()} from {who}: {text[:120]}")); return
-    p = os.path.join(nd, name.lower() + ".json")
-    notes = read_json(p, []) or []
-    notes.append({"text": text[:1500], "t": time.time(), "from": who})
-    write_json(p, notes)
+    add_note(name, text, who)
     m = live_main()
     open_now = bool(m) and (m.get("name") or "").lower() == name.lower()
     log_event("note", f"Note left for {name}: {text[:120]}", who, MAIN_COLOR)
@@ -571,7 +823,10 @@ def cmd_overlap(a):
         finished in the last hour (default) that looks like the same job, with report paths."""
     hours = 1.0
     if "--hours" in a:
-        i = a.index("--hours"); hours = float(a[i + 1]); a = a[:i] + a[i + 2:]
+        i = a.index("--hours")
+        try: hours = float(a[i + 1])
+        except (IndexError, ValueError): die("--hours needs a number, e.g. --hours 2")
+        a = a[:i] + a[i + 2:]
     files = [x for x in a if os.path.exists(os.path.expanduser(x))]
     task = " ".join(x for x in a if x not in files)
     if not task and not files: die('Usage: conductor overlap "<task>" [file...] [--hours N]')
@@ -580,15 +835,25 @@ def cmd_overlap(a):
 
 def cmd_log(a):
     """log [n]: the last n events (default 20)."""
-    n = int(a[0]) if a else 20
+    try: n = int(a[0]) if a else 20
+    except ValueError: die("Usage: conductor log [n], where n is a number")
+    if n <= 0: return
     for e in tail_events(n):
-        print(time.strftime("%-I:%M %p", time.localtime(e["t"])), f"[{e['who'] or e['kind']}]", e["text"])
+        print(clock(e["t"]), f"[{e['who'] or e['kind']}]", e["text"])
 
 
 def main_say(m):
     """The main agent's status line: its own say file, or the one `say` wrote from outside a session."""
     return ((read_json(os.path.join(d("say"), m["id"] + ".json"), {}) or {}).get("say")
             or (read_json(os.path.join(d(), MAIN_FILE), {}) or {}).get("say", ""))
+
+def review_waiting(on_board):
+    """[{id, role, parent_name, reviewable}] for Workers off the dashboard whose saved copies still have something to
+    review (changed files, or a revert that can be undone). Their copies go 3 days after they left."""
+    wait = snapshots.waiting(skip=on_board)
+    rows = _archived(*wait) if wait else {}
+    return [{"id": wid, "role": rows.get(wid, {}).get("role") or "Worker", "parent_name": rows.get(wid, {}).get("parent_name") or "",
+             "reviewable": n} for wid, n in wait.items()]
 
 def cmd_json(a):
     """json: the full picture for the dashboard app."""
@@ -607,19 +872,22 @@ def cmd_json(a):
         w["model_label"] = model_label(w.get("model"))
         w["color"] = role_colors.get(w.get("playbook")) or w.get("color", "")
         w["has_result"] = os.path.exists(os.path.join(STATE, "results", w["id"] + ".md"))
+        w["changes"] = snapshots.changed_count(w["id"])   # files it changed that can still be reviewed
+        w["reviewable"] = snapshots.reviewable_count(w["id"]) if w["changes"] or os.path.isdir(snapshots.folder(w["id"])) else 0
         w.update({("cost_" + k): v for k, v in worker_cost(w).items()})
     solo = []
     for s in sorted(by_sid.values(), key=lambda s: -s.get("activity_at", 0) if s.get("activity_at") else 0):
-        if s.get("status") == "ended" or s["id"] in worker_sids or is_main(s) or s.get("role") in ("dev", "judge"): continue   # "judge": Orchestrator runs before 2026-12-18
+        if s.get("status") == "ended" or s["id"] in worker_sids or is_main(s) or s.get("role") == "dev": continue
         solo.append({**s, "model_label": model_label(s.get("model")), "cwd_short": short_path(s.get("cwd")), "color": SOLO_COLOR})
     try: ua = usage_alerts()
     except Exception: ua = {"monthly": None, "alerts": []}
     def row(x, color):   # the main agent's or Steve's row; "active" = working, needs you, or one of its Workers is running
-        return {**x, "model_label": model_label(x.get("model")), "cwd_short": short_path(x.get("cwd")), "color": color,
+        return {**x, "name": x.get("name") or (MN() if x is m else DN()),
+                "model_label": model_label(x.get("model")), "cwd_short": short_path(x.get("cwd")), "color": color,
                 "usage_share": shares.get(x["id"]), "say": main_say(x) if x is m else
                 (read_json(os.path.join(d("say"), x["id"] + ".json"), {}) or {}).get("say", ""),
                 "active": x.get("status") in ("working", "waiting") or
-                          any(w.get("parent") == x["id"] and w.get("status") in ("starting", "working", "idle") for w in ws)}
+                          any(w.get("parent") == x["id"] and w.get("status") in ("starting", "working", "idle", "needs_you") for w in ws)}
     out = {
         "now": time.time(),
         "home": HOME,
@@ -630,6 +898,7 @@ def cmd_json(a):
         "dev": row(dv, DEV_COLOR) if dv else None,     # his Workers stay in "workers" (parent = his session id)
         "max_workers": cfg()["max_workers"],
         "workers": ws,
+        "review_waiting": review_waiting({w["id"] for w in ws}),   # cleared Workers whose edits still wait for review
         "solo": solo,
         "locks": [{**l, "path_short": short_path(l["path"])} for l in live_locks() if l.get("rank") != 1],  # main, Steve + Workers only
         "budget": budget(),
@@ -642,16 +911,22 @@ def cmd_json(a):
     }
     print(json.dumps(out))
 
+def _on_off(val, key):
+    v = (val or "").strip().lower()
+    if v in ("on", "true", "yes", "1"): return True
+    if v in ("off", "false", "no", "0"): return False
+    die(f"{key} is on or off (also true/false, yes/no, 1/0), not '{val}'.")
+
 def cmd_settings(a):
     """settings [--json] | settings set <key> <value> | settings reset colors|names|notifications: what the dashboard's
-        Settings sheet calls; saves to config.json. Keys: main_name, dev_name, model.main|dev (a model id, alias or label
+        Settings sheet calls; saves to config.json. Keys: main_name, dev_name, user_name, user_pronouns (what agents call
+        you; "" clears), model.main|dev (a model id, alias or label
         like "Sonnet 5.5"; takes effect the next time that agent opens), color.main|worker|dev,
-        color.role.<playbook id>, notify.enabled|finished|needs_you|usage (on/off). Open sessions keep their names
-        until they close."""
+        color.role.<playbook id>, notify.enabled|finished|needs_you|usage|weekly_recap (on/off), user_name_asked (on/off).
+        Open sessions keep their names until they close."""
     def save(fn):
-        try: raw = json.load(open(CONFIG_PATH))
-        except Exception: raw = {}
-        fn(raw); write_json(CONFIG_PATH, raw)
+        raw = raw_config()   # refuses (and changes nothing) if config.json doesn't parse
+        fn(raw); save_config(raw)
     if not a or a[0] == "--json":
         print(json.dumps(settings_view()) if a else json.dumps(settings_view(), indent=2)); return
     if a[0] == "reset" and len(a) > 1:
@@ -665,9 +940,16 @@ def cmd_settings(a):
     key, val = a[1], " ".join(a[2:]).strip()
     if key in ("main_name", "dev_name"):
         if not val: die("A name can't be empty.")
+        if re.search(r"[/\\:\x00-\x1f]", val) or val.strip(".") == "": die("Use letters, numbers, spaces or - _ . in a name.")
         other = DN() if key == "main_name" else MN()
         if val.lower() == other.lower(): die(f"{other} already has that name. Pick a different one.")
         save(lambda r: r.update({key: val[:40]}))
+    elif key in ("user_name", "user_pronouns"):   # what agents call the user (2026-12-18); empty clears it
+        err = user_text_error(val, "Your name" if key == "user_name" else "Pronouns")
+        if err: die(err)
+        save(lambda r: r.update({key: val, **({"user_name_asked": True} if key == "user_name" else {})}))
+    elif key == "user_name_asked":   # Bob asked and the user would rather not say: he doesn't ask again
+        save(lambda r: r.update({key: _on_off(val, key)}))
     elif key in ("model.main", "model.dev"):
         m = resolve_model(val)
         from .models import cached as models_cached, usable
@@ -689,12 +971,30 @@ def cmd_settings(a):
         else: die(f"Unknown color {part}. Use main, worker, dev, or role.<playbook id>.")
     elif key.startswith("notify."):
         part = key[7:]
-        if part not in DEFAULTS["notifications"]: die("Use notify.enabled, notify.finished, notify.needs_you or notify.usage.")
-        save(lambda r: r.setdefault("notifications", {}).update({part: val.lower() in ("1", "on", "true", "yes")}))
+        if part not in DEFAULTS["notifications"]: die("Use notify.enabled, notify.finished, notify.needs_you, notify.usage or notify.weekly_recap.")
+        on = _on_off(val, key)
+        save(lambda r: r.setdefault("notifications", {}).update({part: on}))
     else: die(f"Unknown setting {key}.")
     print(f"Saved {key}.")
     if key.startswith("color."):   # a fresh process reads the new colors, then warns about look-alikes
+        sys.stdout.flush()   # execv replaces this process: unflushed output (the app reads it through a pipe) would be lost
         os.execv(sys.executable, [sys.executable, CLI, "_color_check"])
+
+def cmd_welcome(a):
+    """welcome status [--json] [--check [--refresh]] | welcome save [--name X] [--pronouns Y] [--plugins a,b,c]
+        [--answers FILE]: the app's first-run setup window. status: login, models, your name, plugins and the five
+        questions (--check re-checks the models if the last check is over a week old; --refresh always). save: your name
+        and pronouns, exactly these plugins, answers (a JSON file) into context/you/About me.md, and marks setup done."""
+    from . import welcome
+    if a[:1] == ["save"]: return welcome.save(a[1:])
+    if a[:1] != ["status"]: die("Usage: conductor welcome status [--json] [--check [--refresh]] | welcome save ...")
+    st = welcome.status(check="--check" in a, force="--refresh" in a)
+    if "--json" in a: print(json.dumps(st)); return
+    print(f"Setup done: {'yes' if st['setup_done'] else 'no'}")
+    print(f"Claude login: {st['login']}" + (f" ({', '.join(st['models'])})" if st["models"] else ""))
+    print(f"Your name: {st['user_name'] or '(not set)'}" + (f" ({st['user_pronouns']})" if st["user_pronouns"] else ""))
+    print("Plugins added: " + (", ".join(p["name"] for p in st["plugins"] if p["added"]) or "none"))
+
 
 def cmd__color_check(a):
     for w in color_warnings(): print("Warning: " + w["text"])
@@ -712,24 +1012,57 @@ def cmd_history(a):
 
 
 def cmd_plugins(a):
-    """plugins [--json] [--data <id>] | plugins add|remove <id> | plugins setup studying --system semester|quarter [--summer] [--folder P] |
-    plugins setup recruiting --track "<what you're recruiting for>" [--folder P]: list installed dashboard plugins, print one
-    window plugin's data (read-only), add or remove a plugin (its folders always stay), or set up Studying's folder and terms
-        or Recruiting's track."""
+    """plugins [--json] [--data <id>] | plugins add|remove <id>: list installed dashboard plugins, print one window
+        plugin's data (read-only), or add or remove a plugin (its folders always stay).
+        plugins setup studying --system semester|quarter [--summer] [--folder P] | plugins setup recruiting --track
+        "<what you're recruiting for>" [--folder P]: set up Studying's folder and terms, or Recruiting's track.
+        plugins preview <link> [--json] | plugins install <link> [--commit <sha>] [--yes] | plugins uninstall <id>: see
+        what a plugin from a GitHub link would add (nothing from it is run), install and add it (--commit: only if the
+        link still points to that commit), or move one installed from a link to the Trash."""
+    if a[:1] in (["preview"], ["install"], ["uninstall"]):
+        from . import plugin_install as pi
+        commit = None
+        rest, i = [], 1
+        while i < len(a):
+            if a[i] == "--commit":
+                if i + 1 >= len(a): die("--commit needs the commit the preview showed.")
+                commit = a[i + 1]; i += 2; continue
+            if not a[i].startswith("--"): rest.append(a[i])
+            i += 1
+        if a[0] == "uninstall": return pi.uninstall(rest)
+        if not rest: die(f"Usage: conductor plugins {a[0]} <link>  (e.g. https://github.com/<owner>/<repo>)")
+        if a[0] == "install": return pi.install(rest[0], yes="--yes" in a, commit=commit)
+        p = pi.preview(rest[0])
+        if "--json" in a: print(json.dumps(p))
+        else:
+            pi.print_preview(p)
+            if p.get("ok"): print(f"\nTo add it: conductor plugins install {rest[0]}")
+        if not p.get("ok"): sys.exit(1)
+        return
     if a[:1] == ["add"]: return plugin_add(a[1:])
     if a[:1] == ["remove"]: return plugin_remove(a[1:])
-    if a[:2] == ["setup", "studying"]: return plugin_setup_terms(a[2:])
-    if a[:2] == ["setup", "recruiting"]: return plugin_setup_recruiting(a[2:])
+    if a[:1] == ["setup"]:
+        what = a[1].lower() if len(a) > 1 else ""
+        if what == "studying": return plugin_setup_terms(a[2:])
+        if what == "recruiting": return plugin_setup_recruiting(a[2:])
+        die("Usage: conductor plugins setup studying --system semester|quarter [--summer] [--folder P] | "
+            'plugins setup recruiting --track "<what you\'re recruiting for>" [--folder P]')
+    if a and a[0] not in ("--json", "--data"):   # a typo used to fall through to the list
+        die('Usage: conductor plugins [--json] | add|remove <id> | preview|install <link> | uninstall <id> | setup studying ... | setup recruiting ... | --data <id>')
     if "--data" in a:
         i = a.index("--data")
         pid = a[i + 1] if i + 1 < len(a) else ""
         m = next((x for x in plugin_list() if x["id"] == pid), None)
-        if not m or m.get("opens") != "window": die(f"No window plugin called '{pid}'.")
+        if not m or m.get("opens") != "window" or not m.get("data"): die(f"No plugin called '{pid}' with data to show.")
         extra = {k: m[k] for k in ("track", "tracks", "folder") if k in m}   # its window's setup card reads these
         if not m["available"]: print(json.dumps({"ok": False, "error": m["why"], **extra})); return
         if m.get("folder_config") and (not m.get("folder_ready") or (m.get("setup") == "track" and not m.get("track"))):
             print(json.dumps({"ok": False, "setup": True, "error": "Not set up yet.", **extra})); return
-        script = os.path.join(HOME, "plugins", pid, m.get("data", ""))
+        from .plugin_install import data_inside   # a .py inside the plugin's own folder, or nothing runs (2026-12-19 audit)
+        pdir = m.get("dir") or os.path.join(HOME, "plugins", pid)
+        if not data_inside(pdir, m.get("data")):
+            print(json.dumps({"ok": False, "error": f"Its data script {m.get('data')} isn't a .py file inside the plugin's folder, so it wasn't run.", **extra})); return
+        script = os.path.join(pdir, m["data"])
         r = subprocess.run([sys.executable, "-I", script, m.get("folder", "")], capture_output=True, text=True, timeout=30)
         try: out = json.loads(r.stdout)
         except ValueError: out = None
@@ -737,9 +1070,39 @@ def cmd_plugins(a):
         print(r.stdout.strip() or json.dumps({"ok": False, "error": (r.stderr.strip().splitlines() or ["The plugin's script failed."])[-1], **extra})); return
     ps = plugin_list()
     if "--json" in a: print(json.dumps(ps)); return
+    width = max([len(m.get("name", "")) for m in ps] + [16]) + 1
     for m in ps:
-        state = ("ready" if m["available"] else m["why"]) if m.get("added", True) else f"not added (conductor plugins add {m['id']})"
-        print(f"  {m.get('section', ''):<13} {m['name']:<16} {state}")
+        if not m.get("installed", True): state = m.get("why") or "not installed"
+        elif not m.get("added", True): state = f"not added (conductor plugins add {m['id']})"
+        elif not m["available"]: state = m["why"]
+        elif m.get("needs_setup"): state = f"needs setup ({m['setup_command']})"
+        else: state = "ready"
+        print(f"  {m.get('section', ''):<13} {m['name']:<{width}} {state}")
+
+
+def cmd_connectors(a):
+    """connectors [--refresh] [--json]: the MCP connectors your Claude has (Google Drive, Gmail...) and which plugins use
+        them. Shows the last check; --refresh runs `claude mcp list` again (it checks every server, so it takes a few seconds)."""
+    from . import connectors as cn
+    from .ports import installed
+    if [x for x in a if x not in ("--refresh", "--json")]: die("Usage: conductor connectors [--refresh] [--json]")
+    data = cn.refresh() if "--refresh" in a else cn.cached()
+    conns = data.get("connectors", [])
+    uses = [{"id": p["id"], "name": p["manifest"].get("name", p["id"]),
+             "connectors": [{"name": m["name"], "status": m["status"], "label": cn.label(m), "suggestions": m["suggestions"]}
+                            for m in cn.match(p["manifest"]["connectors"], conns, checked=bool(data.get("checked_at")))]}
+            for p in installed() if p["manifest"].get("connectors")]
+    if "--json" in a:
+        print(json.dumps({"checked_at": data.get("checked_at"), "error": data.get("error", ""), "connectors": conns, "plugins": uses})); return
+    if data.get("error"): print(f"Couldn't check: {data['error']}" + (" Showing the last check." if conns else ""))
+    if not data.get("checked_at"):
+        print("Not checked yet. Run `conductor connectors --refresh`."); return
+    mark = {"connected": "connected", "needs_signin": "needs sign-in", "failed": "failed"}
+    print(f"Connectors (checked {time.strftime('%b %d %H:%M', time.localtime(data['checked_at']))}):")
+    for c in conns: print(f"  {c['name']:<32} {'claude.ai' if c['kind'] == 'claude.ai' else 'local':<10} {mark.get(c['status'], c['status'])}")
+    if not conns: print("  none")
+    for u in uses: print(f"{u['name']} uses: " + ", ".join(x["label"] for x in u["connectors"]))
+    print("Connect more at claude.ai > Settings > Connectors.")
 
 
 def cmd_guide(a):
@@ -748,12 +1111,12 @@ def cmd_guide(a):
     names = sorted(f[:-3] for f in os.listdir(gd) if f.endswith(".md")) if os.path.isdir(gd) else []
     if not a:
         for n in names:
-            first = next((l.strip() for l in open(os.path.join(gd, n + ".md"), encoding="utf-8").read().splitlines()[1:] if l.strip()), "")
+            first = next((l.strip() for l in read_text(os.path.join(gd, n + ".md"), encoding="utf-8").splitlines()[1:] if l.strip()), "")
             print(f"  {n}: {first}")
         return
     n = a[0].strip().lower().removesuffix(".md")
     if n not in names: die(f"No guide called {n}. Guides: {', '.join(names)}")
-    print(open(os.path.join(gd, n + ".md"), encoding="utf-8").read().rstrip())
+    print(read_text(os.path.join(gd, n + ".md"), encoding="utf-8").rstrip())
 
 def cmd_help(a):
     print("conductor — run Claude Code as one main agent with Workers.\n")
@@ -769,15 +1132,16 @@ COMMANDS = {
     # Workers
     "spawn": cmd_spawn, "list": cmd_list, "kill": cmd_kill, "tell": cmd_tell, "ask": cmd_ask, "done": cmd_done,
     "progress": cmd_progress, "clear": cmd_clear, "budget": cmd_budget, "playbooks": cmd_playbooks,
-    "tools": cmd_tools, "models": cmd_models,
+    "tools": cmd_tools, "models": cmd_models, "changes": cmd_changes, "revert": cmd_revert, "accept": cmd_accept,
     # files and context
-    "locks": cmd_locks, "unlock": cmd_unlock, "overlap": cmd_overlap, "examples": cmd_examples, "learn": cmd_learn,
+    "locks": cmd_locks, "unlock": cmd_unlock, "overlap": cmd_overlap, "examples": cmd_examples, "learn": cmd_learn, "context": cmd_context,
     "teach": cmd_teach, "guide": cmd_guide,
     # the dashboard app
-    "json": cmd_json, "usage": cmd_usage, "history": cmd_history, "settings": cmd_settings, "plugins": cmd_plugins,
-    "log": cmd_log, "help": cmd_help,
+    "json": cmd_json, "usage": cmd_usage, "recap": cmd_recap, "history": cmd_history, "settings": cmd_settings, "plugins": cmd_plugins,
+    "connectors": cmd_connectors,
+    "log": cmd_log, "welcome": cmd_welcome, "help": cmd_help,
     # internal
-    "_open_chat": cmd__open_chat, "_color_check": cmd__color_check,
+    "_open_chat": cmd__open_chat, "_color_check": cmd__color_check, "_final_report": cmd__final_report,
 }
 
 

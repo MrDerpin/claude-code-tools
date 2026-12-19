@@ -7,25 +7,37 @@ say so in your report instead of guessing.
 """
 import os, re, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _textio import open_pdf
+
+
+def _opt(argv, name):
+    """The value after --find/--pages, or a usage error if it's missing."""
+    i = argv.index(name)
+    v = argv[i + 1] if i + 1 < len(argv) else ""
+    if not v.strip() or v.startswith("--"): sys.exit(f"{name} needs a value.\n" + __doc__.splitlines()[0])
+    return v
+
 
 def main(argv):
     files = [a for j, a in enumerate(argv) if not a.startswith("--") and (j == 0 or argv[j - 1] not in ("--find", "--pages"))]
     if len(files) != 1 or not files[0].lower().endswith(".pdf"): sys.exit(__doc__.splitlines()[0])
     path = os.path.abspath(os.path.expanduser(files[0]))
     if not os.path.isfile(path): sys.exit(f"No file at {path}")
-    try: import pymupdf as fitz
-    except ImportError: import fitz
-    with fitz.open(path) as doc:
+    spec = _opt(argv, "--pages") if "--pages" in argv else None
+    words = _opt(argv, "--find") if "--find" in argv else None
+    m = re.fullmatch(r"\s*(\d+)(?:\s*-\s*(\d+))?\s*", spec) if spec is not None else None
+    if spec is not None and not m: sys.exit(f"--pages takes a page or a range like 12 or 12-15 (got '{spec}').")
+    with open_pdf(path) as doc:
         n = doc.page_count
-        if "--pages" in argv:
-            spec = argv[argv.index("--pages") + 1]
-            a, _, b = spec.partition("-"); lo, hi = int(a), int(b or a)
+        if spec is not None:
+            lo, hi = int(m.group(1)), int(m.group(2) or m.group(1))
             if lo < 1 or hi > n or lo > hi: sys.exit(f"Pages {spec} are outside 1–{n}.")
             for p in range(lo, hi + 1):
                 print(f"--- page {p} ---\n{doc[p - 1].get_text().strip()}")
             return
-        if "--find" in argv:
-            words = argv[argv.index("--find") + 1]; rx = re.compile(re.escape(words), re.I); hits = 0
+        if words is not None:
+            rx = re.compile(re.escape(words), re.I); hits = 0
             for p in range(n):
                 t = " ".join(doc[p].get_text().split())
                 for m in rx.finditer(t):

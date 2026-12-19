@@ -7,3 +7,11 @@ sync.sh
 publish-public.sh
 mirror.sh
 mirror/
+# Made per user (install.sh writes it from the plugins they added)
+conductor/playbooks/DIRECTORY.md
+# Your own context files stay out of git; only the starter READMEs are tracked
+conductor/context/*
+!conductor/context/README.md
+!conductor/context/you/
+conductor/context/you/*
+!conductor/context/you/README.md

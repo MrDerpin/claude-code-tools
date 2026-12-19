@@ -11,16 +11,19 @@ it reads `conductor json` and runs `conductor` commands for every button.
 | `Components.swift` | small shared views and formatters: `Card`, `StatusPill`, `ago`, `money`, `tokens` |
 | `Dashboard.swift` | the window's tab bar and tab container |
 | `AgentsTab.swift` | Agents tab: drop zone, capacity, Bob's and Steve's rows, Workers, Inbox, activity, locks |
-| `UsageTab.swift` | Usage tab: tiles and charts |
-| `ContextTab.swift` | Context tab: buckets with Learn |
+| `WorkerChanges.swift` | a Worker's "Changes (N)" button and sheet: files it changed, diffs, Accept / Revert |
+| `UsageTab.swift` | Usage tab: tiles, charts, cost by plugin |
+| `ContextTab.swift` | Context tab: buckets with Learn, health badges |
 | `HistoryTab.swift` | History tab |
-| `Plugins.swift` | Plugins page, `PluginWindows` (one window per plugin), the work plugin window (Studying) |
+| `Plugins.swift` | Plugins page, `PluginWindows` (one window per plugin), the work plugin window (Studying, Writing, Modeling, Equity Research, PowerPoint) |
+| `PluginInstall.swift` | the Plugins page's sheets: Add from Link… (preview, then add) and Connectors… (status dots, Refresh) |
 | `Recruiting.swift` | Recruiting window: technical prep card + pipeline |
 | `AICheck.swift` | AI Check window |
 | `Settings.swift` | Settings (gear) and Quick Start (?) |
+| `Welcome.swift` | the first-run setup window (login, name, plugins, five questions), shown while `setup_done` is false; Settings > Run setup again |
 | `Notifications.swift` | notifications and in-app banners |
-| `AppDelegate.swift` | menu bar item, dashboard window, app lifecycle, hotkeys |
-| `Main.swift` | entry point and the test flags (`--render-*`, `--menubar-test`, `--hotkey-test <out>`, `--watch-test`, ...) |
+| `AppDelegate.swift` | menu bar item, dashboard window, app lifecycle |
+| `Main.swift` | entry point and the test flags (`--render-*`, `--menubar-test`, `--watch-test`, ...) |
 
 **Refreshing (2026-12-18):** `Store` watches `state/` (FSEvents) and refreshes when something there changes, at most once
 every 2 s, plus a 15 s fallback for things outside `state/` (dead processes, the budget reading, "ago" labels). Caches

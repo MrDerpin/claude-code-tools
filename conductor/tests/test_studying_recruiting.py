@@ -1,6 +1,6 @@
 """The two work plugins kept on 2026-12-18: Studying (its own folder outside context/: Classes by term, Extracurricular,
 Classes/Archive) and Recruiting (what you're recruiting for decides the technicals; drills use the question banks)."""
-import json, os
+import os
 from helpers import ConductorTest
 
 
@@ -31,7 +31,7 @@ class StudyingFolder(ConductorTest):
         self.assertTrue(os.path.isdir(os.path.join(self.folder, "Classes", "S27")))
 
     def test_setup_never_touches_files_already_there(self):
-        mine = os.path.join(self.folder, "Classes", "S27", "FINA 2201", "notes.md")
+        mine = os.path.join(self.folder, "Classes", "S27", "ECON 1101", "notes.md")
         self.put(mine, "mine")
         self.setup_studying("--system", "semester")
         self.assertEqual(self.text(mine), "mine")

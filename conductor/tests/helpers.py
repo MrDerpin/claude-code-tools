@@ -19,10 +19,27 @@ log = os.environ["FAKE_LOG_DIR"]
 os.makedirs(log, exist_ok=True)
 name = os.path.basename(sys.argv[0])
 rec = {"tool": name, "argv": sys.argv[1:], "cwd": os.getcwd(),
-       "env": {k: v for k, v in os.environ.items() if k.startswith("CONDUCTOR_")}}
-with open(os.path.join(log, "%s-%d-%d.json" % (name, time.time_ns(), os.getpid())), "w") as f: json.dump(rec, f)
+       "env": {k: v for k, v in os.environ.items() if k.startswith("CONDUCTOR_")},
+       "path0": os.environ.get("PATH", "").split(os.pathsep)[0]}
+if name == "claude" and "FAKE_CLAUDE_OUTPUT" in os.environ:   # tests/test_final_report.py: a canned `claude -p` answer
+    rec["stdin"] = sys.stdin.read()
+dest = os.path.join(log, "%s-%d-%d.json" % (name, time.time_ns(), os.getpid()))
+with open(dest + ".tmp", "w") as f: json.dump(rec, f)
+os.replace(dest + ".tmp", dest)   # whole file or nothing: a test listing *.json never reads it half-written
 if name == "claude" and os.environ.get("FAKE_CLAUDE_SLEEP"): time.sleep(float(os.environ["FAKE_CLAUDE_SLEEP"]))
+if name == "claude" and sys.argv[1:3] == ["mcp", "list"] and "FAKE_MCP_LIST" in os.environ:   # tests/test_connectors.py
+    print(os.environ["FAKE_MCP_LIST"]); sys.exit(int(os.environ.get("FAKE_MCP_EXIT", "0")))
+if name == "claude" and "FAKE_CLAUDE_OUTPUT" in os.environ:
+    print(os.environ["FAKE_CLAUDE_OUTPUT"]); sys.exit(0)
+if name == "osascript" and not os.environ.get("FAKE_TERMINAL_REFUSES"): print(4242)   # a window id, like Terminal answers
+if name == "osascript" and os.environ.get("FAKE_TERMINAL_REFUSES"):
+    print("Not authorized to send Apple events to Terminal. (-1743)", file=sys.stderr); sys.exit(1)
 '''
+
+
+def read_file(path, **kw):
+    """A file's text, closed straight away (open(...).read() leaves it to the garbage collector)."""
+    with open(path, **kw) as f: return f.read()
 
 
 def dead_pid():
@@ -59,7 +76,9 @@ class ConductorTest(unittest.TestCase):
         self.write_config()
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(("CONDUCTOR_", "CLAUDE"))}   # never inherit the live session's identity
-        self.env.update({"CONDUCTOR_HOME": self.home, "FAKE_LOG_DIR": self.fakelog,
+        self.fakehome = os.path.join(self.tmp, "userhome"); os.makedirs(os.path.join(self.fakehome, "Desktop"))
+        self.env.update({"CONDUCTOR_HOME": self.home, "FAKE_LOG_DIR": self.fakelog, "HOME": self.fakehome,   # ~ is never the real one
+                         "PYTHONUSERBASE": __import__("site").getuserbase(),   # but packages installed with pip --user still load
                          "PATH": self.fakebin + os.pathsep + self.env.get("PATH", "")})
 
     def tearDown(self):

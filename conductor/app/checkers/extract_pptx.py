@@ -20,14 +20,18 @@ SKIP_PH = {"sldNum", "dt", "ftr", "hdr", "sldImg"}
 
 
 def rels(z, part):
-    """Relationship id -> target part path, for the given part."""
+    """Relationship id -> (type, target part path) for the given part. A target starting with "/" is from the package
+    root; external ones (links) are left out."""
     d, f = posixpath.split(part)
     path = posixpath.join(d, "_rels", f + ".rels")
     if path not in z.namelist():
         return {}
     out = {}
     for r in ET.fromstring(z.read(path)).iter(REL + "Relationship"):
-        out[r.get("Id")] = (r.get("Type", ""), posixpath.normpath(posixpath.join(d, r.get("Target", ""))))
+        if r.get("TargetMode") == "External":
+            continue
+        t = r.get("Target", "")
+        out[r.get("Id")] = (r.get("Type", ""), posixpath.normpath(t.lstrip("/") if t.startswith("/") else posixpath.join(d, t)))
     return out
 
 
@@ -85,7 +89,7 @@ def main():
                         block += paragraphs(z.read(target))
             if block:
                 out.append("\n".join(block))
-    except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError) as e:
+    except Exception as e:   # damaged zip, missing part, bad XML, encrypted member...
         sys.stderr.write("couldn't read this PowerPoint file (%s)\n" % e)
         return 2
     sys.stdout.write("\n\n".join(out))

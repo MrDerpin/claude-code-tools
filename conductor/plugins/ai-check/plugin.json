@@ -5,6 +5,6 @@
   "opens": "window",
   "view": "ai-check",
   "requires": "app/checkers/run_checks.py",
-  "about": "Scores text for AI-sounding writing with local checkers, plus an optional Haiku Synthesis. Opens in its own window; drop or paste text there.",
+  "about": "Scores text for AI-sounding writing with local checkers and sums them up in a weighted Overall (verdict + top reasons), with no model call. Opens in its own window; drop or paste text there. A Deeper look (Haiku) button is there if you want one.",
   "section": "general"
 }

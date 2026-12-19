@@ -2,7 +2,6 @@
 List-price estimates, the same table as the Claude Usage tool."""
 import glob, json, os, time
 
-from .config import cfg
 from .store import d, read_json, write_json
 
 
@@ -72,7 +71,6 @@ def cost_of(cache, paths, since=0):
 def group_paths(transcript):
     """A session's log plus its subagents' logs."""
     if not transcript: return []
-    import glob
     return [transcript] + glob.glob(transcript[:-6] + "/**/*.jsonl", recursive=True)
 
 
@@ -95,10 +93,10 @@ def window_logs(since):
 
 
 def worker_cost(w):
-    s = read_json(os.path.join(d("sessions"), (w.get("session_id") or "x") + ".json")) or {}
+    s = read_json(os.path.join(d("sessions"), w["session_id"] + ".json")) if w.get("session_id") else None
+    s = s if isinstance(s, dict) else {}
     tp = s.get("transcript") or w.get("transcript")
     if not tp and w.get("session_id"):   # session record already cleaned up: find the transcript by its session id
-        import glob
         hits = glob.glob(os.path.join(os.path.expanduser("~/.claude/projects"), "*", w["session_id"] + ".jsonl"))
         tp = hits[0] if hits else None
     return transcript_cost(tp)

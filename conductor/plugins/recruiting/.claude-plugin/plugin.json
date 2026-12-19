@@ -1,0 +1,5 @@
+{
+  "name": "recruiting",
+  "description": "Skills the Recruiting plugin brings to Bob, technical prep drills and its Workers. socratic-tutor is vendored from github.com/janestreet/agent_skills (MIT), commit 7c6715c (2026-11-03); interview-coach from github.com/noamseg/interview-coach-skill (MIT), checked against 634a8dd (2026-05-29).",
+  "version": "1.0.0"
+}

@@ -19,7 +19,7 @@ struct CapacityRow: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Active Workers \(on)/\(s.maxWorkers)").font(.caption.weight(.semibold)).foregroundColor(.secondary)
                     HStack(spacing: 8) {
-                        ForEach(0..<s.maxWorkers, id: \.self) { i in
+                        ForEach(0..<max(0, s.maxWorkers), id: \.self) { i in
                             let w = i < on ? s.liveWorkers[i] : nil
                             ClawdView(color: w != nil ? forestGreen : idleGray, px: 2.2,
                                       frame: (w?.status == "working" && store.tick) ? 1 : 0)
@@ -30,7 +30,7 @@ struct CapacityRow: View {
                 Spacer()
                 VStack(alignment: .trailing, spacing: 8) {
                     BudgetView(b: s.budget, live: on)
-                    if s.workers.contains(where: { !$0.live }) {
+                    if s.workers.contains(where: { !$0.active }) {
                         Button("Clear finished") { store.act(["clear"]) }.controlSize(.small)
                     }
                 }
@@ -67,7 +67,7 @@ struct AgentRow: View {
                                 if let c = c {   // the name opens its Terminal too (t47), same path as the status tag
                                     Button { store.act(["focus", c.id]) } label: { Text(c.name).font(.headline) }.buttonStyle(.plain)
                                         .help("Open its Terminal")
-                                        .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+                                        .handCursor()
                                 } else {
                                     Text(main ? store.snap.mainName : dev ? store.snap.devName : "Inbox").font(.headline)
                                 }
@@ -97,10 +97,10 @@ struct AgentRow: View {
                                         .help("Share of the current 5-hour session used by \(c.name) and its Workers")
                                 }
                             } else if dev {
-                                Text(store.snap.devStarting ? "Opening his Terminal…" : "Developer: edits this app, fixes bugs and restructures the core code").font(.callout).lineLimit(2)
+                                Text(store.snap.devStarting ? "Opening \(store.snap.devName)'s Terminal…" : "Developer: edits this app, fixes bugs and restructures the core code").font(.callout).lineLimit(2)
                                 HStack(spacing: 2) {
                                     ModelMenu(which: "dev", live: nil)
-                                    Text("· ~/Conductor · shares the Worker pool").font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                    Text("· \(toolFolder.replacingOccurrences(of: NSHomeDirectory(), with: "~")) · shares the Worker pool").font(.caption).foregroundColor(.secondary).lineLimit(1)
                                 }
                             } else if main {
                                 Text("Lead agent: plans your jobs and hands pieces to Workers").font(.callout).lineLimit(2)
@@ -156,8 +156,9 @@ struct AgentRow: View {
                                 if w.hasResult {
                                     Button("Report") { NSWorkspace.shared.open(URL(fileURLWithPath: "\(toolFolder)/state/results/\(w.id).md")) }
                                 }
-                                if !w.headless && w.live { Button("Window") { store.act(["focus", w.id]) } }
-                                if w.live { Button("Stop") { store.act(["kill", w.id]) } }
+                                ChangesButton(w: w)   // "Changes (3)" when it changed files (WorkerChanges.swift)
+                                if !w.headless && w.active { Button("Window") { store.act(["focus", w.id]) } }
+                                if w.active { Button("Stop") { store.act(["kill", w.id]) } }
                             }
                             .controlSize(.small)
                             .opacity(w.live ? 1 : 0.6)
@@ -176,7 +177,7 @@ struct BudgetView: View {
         VStack(alignment: .trailing, spacing: 4) {
             HStack(spacing: 6) {
                 Text(b.mode.uppercased()).font(.caption.weight(.heavy)).foregroundColor(tint)
-                Text("Active Workers \(live)/\(b.cap)").font(.caption).foregroundColor(.secondary)
+                Text("allows \(b.cap) now").font(.caption).foregroundColor(.secondary)   // the slot count is on the left
             }
             if let u = b.used {
                 ProgressView(value: min(u, 100), total: 100).tint(tint).frame(width: 170)
@@ -190,48 +191,10 @@ struct BudgetView: View {
     }
 }
 
-struct WorkerCard: View {
+/// The Context tab's drop area: files on the left, what they're examples of on the right. They're copied into the
+/// matching section, which then learns from them. (Tasks for the main agent use DropZone below.)
+struct ExampleDropView: View {
     @EnvironmentObject var store: Store
-    let w: Worker
-    var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    ClawdView(color: w.live ? Color(hex: w.color) : idleGray, px: 2.2,
-                              frame: (w.status == "working" && store.tick) ? 1 : 0)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(w.id) · \(w.role)").font(.headline).lineLimit(1)
-                        Text("\(w.model) · rank #\(w.rank)").font(.caption).foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    StatusPill(status: w.status)
-                }
-                Text(w.task).font(.callout).lineLimit(2).foregroundColor(.primary.opacity(0.85))
-                let line = !w.summary.isEmpty ? "✓ " + w.summary : (!w.activity.isEmpty ? w.activity : w.progress)
-                if !line.isEmpty {
-                    Text(line).font(.caption).foregroundColor(.secondary).lineLimit(2)
-                }
-                HStack(spacing: 8) {
-                    Text("\(ago(w.spawnedAt, store.snap.now)) · \(w.headless ? "background" : "window")" + (w.cost > 0 ? " · " + money(w.cost) : ""))
-                        .font(.caption2).foregroundColor(.secondary)
-                    Spacer()
-                    if w.hasResult {
-                        Button("Report") { NSWorkspace.shared.open(URL(fileURLWithPath: "\(toolFolder)/state/results/\(w.id).md")) }
-                    }
-                    if !w.headless && w.live { Button("Window") { store.act(["focus", w.id]) } }
-                    if w.live { Button("Stop") { store.act(["kill", w.id]) } }
-                }
-                .controlSize(.small)
-            }
-        }
-    }
-}
-
-/// File Drop tab: files on the left, what they're for on the right.
-/// "Example" copies them into a style topic and learns it; "Task" hands them to the main agent.
-struct FileDropView: View {
-    @EnvironmentObject var store: Store
-    let mode: String            // "task" (File Drop tab) or "example" (Style tab)
     @State private var hovering = false
     @State private var note = ""
     @State private var sent = ""
@@ -241,7 +204,7 @@ struct FileDropView: View {
     @State private var pickedSection = ""
     @State private var creatingNew = false
     @State private var newName = ""
-    /// The File Drop tab shares its list with Dock drops; the Style tab keeps its own.
+    @State private var checking = false
     private var list: [URL] {
         get { files }
         nonmutating set { files = newValue }
@@ -264,7 +227,7 @@ struct FileDropView: View {
                                     Image(systemName: "doc").foregroundColor(.secondary)
                                     Text(u.lastPathComponent).lineLimit(1)
                                     Spacer()
-                                    Button { list.removeAll { $0 == u } } label: { Image(systemName: "xmark.circle.fill") }
+                                    Button { list.removeAll { $0 == u } } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Remove \(u.lastPathComponent)")
                                         .buttonStyle(.plain).foregroundColor(.secondary)
                                 }
                             }
@@ -274,7 +237,7 @@ struct FileDropView: View {
                     Text("Drop more to add").font(.caption).foregroundColor(.secondary).padding(.bottom, 8)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: mode == "example" ? 190 : 260)
+            .frame(maxWidth: .infinity, minHeight: 190)
             .background(RoundedRectangle(cornerRadius: 12).fill(hovering ? mainOrange.opacity(0.08) : Color(nsColor: .controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
                 .foregroundColor(hovering ? mainOrange : .secondary.opacity(0.5)))
@@ -290,18 +253,18 @@ struct FileDropView: View {
 
             // right: what the files are for
             VStack(alignment: .leading, spacing: 10) {
-                Text(mode == "example" ? "What is this an example of?" : "What should \(store.snap.mainName) do?").font(.headline)
+                Text("What is this an example of?").font(.headline)
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $note).font(.body).frame(minHeight: 120)
                         .scrollContentBackground(.hidden).padding(6)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.12)))
                     if note.isEmpty {
-                        Text(mode == "example" ? "e.g. formatting for PEVC research models" : "e.g. proofread and fix formatting (optional)")
+                        Text("e.g. formatting for my research reports")
                             .foregroundColor(.secondary.opacity(0.7)).padding(.horizontal, 11).padding(.vertical, 14).allowsHitTesting(false)
                     }
                 }
-                if mode == "example" && !topics.isEmpty {
+                if !topics.isEmpty {
                     Menu("Sections") {
                         ForEach(topics) { t in let label = t.id.replacingOccurrences(of: "-", with: " ").split(separator: " ").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " "); Button(label) { note = label } }
                     }
@@ -311,22 +274,22 @@ struct FileDropView: View {
                     if !sent.isEmpty { Text(sent).font(.caption).foregroundColor(.secondary).lineLimit(2) }
                     Spacer()
                     Button("Clear") { list = []; note = ""; sent = "" }.disabled(list.isEmpty && note.isEmpty)
-                    Button(mode == "example" ? "Add Examples" : "Send to \(store.snap.mainName)") {
-                        let n = list.count
-                        if mode == "example" {
-                            let r = store.checkTeach(note: note)
-                            if let m = r?.match { store.teach(list, note: note, into: m); sent = "Added \(n) example\(n == 1 ? "" : "s") to \(m). Learning now. Its notes appear below." }
-                            else if let r = r {
+                    Button("Add Examples") {
+                        let n = list.count; checking = true
+                        store.checkTeach(note: note) { r in
+                            checking = false
+                            if let m = r?.match {
+                                store.teach(list, note: note, into: m)
+                                sent = "Added \(n) example\(n == 1 ? "" : "s") to \(m). Learning now. Its notes appear below."
+                                list = []; note = ""
+                            } else if let r = r {
                                 sections = r.sections; pickedSection = r.candidates.first ?? r.sections.first?.name ?? ""
                                 creatingNew = r.sections.isEmpty; newName = r.suggested; unclear = true
-                                return
-                            } else { sent = "Couldn't check the sections. Try again." ; return }
+                            } else { sent = "Couldn't check the sections. Try again." }
                         }
-                        else { store.drop(list, note: note); sent = "Sent \(n) file\(n == 1 ? "" : "s") to \(store.snap.mainName)." }
-                        list = []; note = ""
                     }
                     .buttonStyle(.borderedProminent).tint(mainOrange)
-                    .disabled(list.isEmpty || (mode == "example" && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                    .disabled(checking || list.isEmpty || note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .frame(width: 360)
@@ -368,7 +331,8 @@ struct FileDropView: View {
     }
 }
 
-/// Dashboard drop strip: drop files, then say what you want done in the sheet. It goes straight to the main agent.
+/// Dashboard drop strip: drop files, then say what you want done in the sheet. It goes straight to the main agent, except
+/// a small, clear check on files ("proofread this"), which goes to a suggestions-only Worker (core/drop_rules.py).
 struct DropZone: View {
     @EnvironmentObject var store: Store
     @State private var hovering = false
@@ -398,6 +362,7 @@ struct DropZone: View {
 struct DropSheet: View {
     @EnvironmentObject var store: Store
     @State private var note = ""
+    @State private var toMain = false   // skip the drop rules: always send it to the main agent
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(store.pendingDrop.isEmpty ? "What's the task?" : "What do you want done?").font(.headline)
@@ -406,12 +371,17 @@ struct DropSheet: View {
             }
             TextField(store.pendingDrop.isEmpty ? "e.g. summarize this week's notes" : "e.g. proofread and fix the formatting (optional)", text: $note, axis: .vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(2...5)
-            Text(store.snap.main == nil ? "\(store.snap.mainName) isn't open, so this opens them with the task." : "\(store.snap.mainName) gets it at his next step.")
+            Text(store.snap.main == nil ? "\(store.snap.mainName) isn't open, so this opens a session with the task as its first message." : "\(store.snap.mainName) gets it at the next step.")
                 .font(.caption).foregroundColor(.secondary)
+            if !store.pendingDrop.isEmpty {
+                Text("A small check (proofread, look over a deck, check a model's formatting) goes to a Worker that only suggests changes and never edits your files.")
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                Toggle("Send to \(store.snap.mainName) anyway", isOn: $toMain).font(.caption).toggleStyle(.checkbox)
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { store.pendingDrop = []; store.composing = false }.keyboardShortcut(.cancelAction)
-                Button("Send") { store.drop(store.pendingDrop, note: note); store.pendingDrop = []; store.composing = false }
+                Button("Send") { store.drop(store.pendingDrop, note: note, toMain: toMain); store.pendingDrop = []; store.composing = false }
                     .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(mainOrange)
                     .disabled(store.pendingDrop.isEmpty && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -434,6 +404,9 @@ struct AgentsView: View {
             let ids = Set([s.main?.id, s.dev?.id].compactMap { $0 })
             let inbox = s.workers.filter { !ids.contains($0.parent) }
             if !inbox.isEmpty { AgentRow(c: nil, workers: inbox) }
+            let shown = Set(s.workers.map(\.id))
+            let waiting = s.reviewWaiting.filter { !shown.contains($0.id) }   // cleared Workers whose edits still wait (2026-12-18)
+            if !waiting.isEmpty { ReviewWaitingCard(items: waiting) }
 
             if !s.solo.isEmpty {
                 Text("Your other sessions").font(.title3.weight(.semibold)).padding(.top, 4)

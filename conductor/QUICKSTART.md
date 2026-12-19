@@ -3,6 +3,8 @@
 Claude Dashboard lets Claude work on several things for you at once. One lead Claude, **Bob**, plans each job and hands small pieces to helpers (**Workers**). **Steve**, the developer, changes the dashboard itself.
 
 ## Start
+The first time the dashboard opens, a short setup window checks your Claude login, asks what to call you, lets you pick plugins and asks five optional questions about how you work. Run it again any time from **Settings**.
+
 1. Open **Terminal**, type `claude` and press Return. That opens Bob. (If Bob is already open, you get an ordinary Claude session instead.)
 2. Say what you want in plain words, like "Tidy up the letter in my Documents folder."
 
@@ -11,15 +13,13 @@ Or skip Terminal: on the **Agents** tab, drop files on the strip at the top (or 
 ## The tabs
 - **Agents**: what Bob, Steve and each Worker are doing. Click a status to jump to its window.
 - **Usage**: how much of your Claude plan you've used.
-- **Context**: your preferences plus samples of your own work, so Claude matches your style. The files live in the **Context** folder on your Desktop: You is there from the start, and each plugin you add brings its own folder.
+- **Context**: your preferences plus samples of your own work, so Claude matches your style. The files live in the **Context** folder on your Desktop: You, Writing, Modeling and PowerPoint are there from the start, and each plugin you add brings its own folder.
 - **History**: every job so far. Click a row for details.
-
-Option+Left and Option+Right switch tabs.
 
 ## Make it yours
 - **Models**: click the model under Bob's or Steve's name (like *Opus 5.5*) to pick another one, e.g. a cheaper one or one your Claude plan includes. It applies the next time they open. Also in Settings.
 - **Settings** (gear, top right): models, names, colors and notifications.
-- **Plugins** (top left): click **Add** on the ones you want. **Writing**, **Modeling**, **Equity Research** and **PowerPoint** each add a folder to your Context folder; drop 2–3 samples of your own work in and click Learn. **Studying** (your classes by term, with study sessions) and **Recruiting** (your pipeline plus technical interview drills for the field you pick) get their own folders on your Desktop when you open them. **AI Check** is on from the start. Removing a plugin keeps your files.
+- **Plugins** (top left): **Writing**, **Modeling**, **PowerPoint** and **AI Check** come added; click **Add** on any others you want. Writing, Modeling, PowerPoint and **Equity Research** each have a folder in your Context folder; drop a few samples of your own work in and click Learn. **Studying** (your classes by term, with study sessions) and **Recruiting** (your pipeline plus technical interview drills for the field you pick) get their own folders on your Desktop when you open them. Removing a plugin keeps your files.
 - **Anything else, just ask Steve** (click his row), for example:
   - "Have Workers use Haiku for proofreading."
   - "Add a plugin that shows my to-do list."

@@ -2,7 +2,16 @@
 in the background. A Windows port would add a sibling module with the same functions."""
 import os, shlex, shutil, subprocess, sys
 
+from .config import HOME
 from .store import d
+
+
+def own_bin_first(path=None):
+    """PATH with this Conductor's bin/ first, so `conductor` in a session it starts is always this one, even when the
+    user has another program called conductor (2026-12-19 audit)."""
+    path = os.environ.get("PATH", "") if path is None else path
+    own = os.path.join(HOME, "bin")
+    return own + os.pathsep + path if path.split(os.pathsep)[0] != own else path
 
 
 def osa(lines, *args):
@@ -29,7 +38,7 @@ def open_terminal(script, activate, minimized=False):
         return None
 
 def close_window(wid):
-    if wid: osa(['tell application "Terminal"', f"try", f"close (every window whose id is {int(wid)})", "end try", "end tell"])
+    if wid: osa(['tell application "Terminal"', "try", f"close (every window whose id is {int(wid)})", "end try", "end tell"])
 
 def focus_window(wid):
     if wid: osa(['tell application "Terminal"', "activate", "try",
@@ -38,19 +47,36 @@ def focus_window(wid):
 def launch_script(name, cwd, env, args, title):
     lines = ["#!/bin/bash", f"cd {shlex.quote(cwd)} || exit 1"]
     lines += [f"export {k}={shlex.quote(str(v))}" for k, v in env.items()]
+    lines += [f"export PATH={shlex.quote(os.path.join(HOME, 'bin'))}:\"$PATH\""]   # this conductor first (own_bin_first)
     lines += [f"printf '\\e]0;%s\\a' {shlex.quote(title)}", "exec claude " + " ".join(shlex.quote(a) for a in args)]
     path = os.path.join(d("run"), name + ".sh")
     with open(path, "w") as f: f.write("\n".join(lines) + "\n")
     os.chmod(path, 0o755)
     return path
 
+def stop_process(pid, group=False):
+    """Stop a process (its whole process group when group=True: a background Worker and anything it started). Asks it
+    to quit, waits up to 3 s, then forces it. Unix calls live here so a Windows module can swap them (taskkill /T)."""
+    import signal, time
+    from .store import alive
+    if not pid or not alive(pid): return
+    try:
+        if group: os.killpg(os.getpgid(int(pid)), signal.SIGTERM)
+        else: os.kill(int(pid), signal.SIGTERM)
+    except Exception: pass
+    for _ in range(10):
+        if not alive(pid): return
+        time.sleep(0.3)
+    try: os.kill(int(pid), signal.SIGKILL)
+    except Exception: pass
+
 def run_headless(wid, cwd, env, args):
     """Run `claude <args>` in the background with no window. Its event stream goes to state/logs/<id>.jsonl."""
-    log = open(os.path.join(d("logs"), wid + ".jsonl"), "a")
     exe = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
-    p = subprocess.Popen([exe, "--permission-mode", "auto", "--output-format", "stream-json", "--verbose"] + args,
-                         cwd=cwd, env={**os.environ, **{k: str(v) for k, v in env.items()}},
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    with open(os.path.join(d("logs"), wid + ".jsonl"), "a") as log:   # the child keeps its own copy of the handle
+        p = subprocess.Popen([exe, "--permission-mode", "auto", "--output-format", "stream-json", "--verbose"] + args,
+                             cwd=cwd, env={**os.environ, **{k: str(v) for k, v in env.items()}, "PATH": own_bin_first()},
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     return p.pid
 
 def tty_of(pid):

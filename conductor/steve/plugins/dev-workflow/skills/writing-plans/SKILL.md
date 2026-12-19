@@ -175,7 +175,7 @@ If you find issues, fix them inline. No need to re-review — just fix and move 
 
 ## Execution Handoff
 
-Show the user the plan's path and ask them to review it. Once he approves:
+Show the user the plan's path and ask him to review it. Once he approves:
 
 - Implement it yourself, task by task, under test-driven-development and
   verification-before-completion. Do not stop between tasks to ask whether

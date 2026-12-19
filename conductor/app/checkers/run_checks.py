@@ -3,13 +3,17 @@
 
 Every checker here runs on this Mac only (no network, no API keys). The app extracts text from
 .docx/.pdf itself and pipes plain text in. Output:
-  {"words": n, "results": [{"name", "score" (0-100 float or null), "note", "reasons"}], "average", "median",
+  {"words": n, "results": [{"id", "name", "score" (0-100 float or null), "note", "words_scored", "reasons"}],
+   "average", "median", "overall": {...},
    "sentence_lengths": {"label", "sentences", "mean", "sd", "outside_by", "outside", "shorter", "longer", "min", "max"}}
-"reasons" is what the checker itself reports (issues, flagged passages, signals), passed on for the Synthesis Worker.
-A checker that can't score the text (too short, too long, error) gets score null and a note; it is
-left out of the average and median. Scores are the checkers' own numbers, never estimated here.
-"sentence_lengths" is not a checker and never enters the average: it is a style signal (how much sentence
-length varies, in words), shown next to the scores and passed to the Synthesis Worker as one input.
+"reasons" is what the checker itself reports (issues, flagged passages, signals); "words_scored" is how many words
+the checker says it scored. A checker that can't score the text (too short, too long, error) gets score null and a
+note; it is left out of the average, median and overall. Scores are the checkers' own numbers, never estimated here.
+"overall" (overall.py) is the window's summary: a weighted average of the checkers that scored, a Low/Some/Strong
+verdict and the top 3 reasons from the checkers' own findings. No model is called. "average"/"median" stay for the
+optional Deeper look (ai-synthesis Worker), which reads this JSON.
+"sentence_lengths" is not a checker and never enters any average: it is a style signal (how much sentence
+length varies, in words), shown next to the scores and used as the wording of the even-sentence-length reason.
 """
 import json
 import os
@@ -19,6 +23,8 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)   # python3 -I leaves the script's folder off sys.path; overall.py lives here
+from overall import overall  # noqa: E402
 LIB = os.path.join(HERE, "lib")
 ENV = dict(os.environ, PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + os.environ.get("PATH", ""))
 
@@ -35,11 +41,15 @@ def avoid_ai_writing(text):
     d = run(["node", os.path.join(LIB, "avoid-ai-writing", "bin", "avoid-ai-writing.js")], text)
     if d.get("document_classification") == "UNSCORED" or d.get("tooShort") or d.get("unsupportedScript"):
         return None, "not scored: %s" % d.get("label", "unscored"), {}
+    counts = {}
+    for i in d.get("issues", []):
+        counts[i.get("type") or "other"] = counts.get(i.get("type") or "other", 0) + 1
     keep = ("type", "text", "severity", "suggestion", "message", "category", "pattern")
     issues = [{k: i[k] for k in keep if i.get(k) not in (None, "")} for i in d.get("issues", [])[:40]]
     passages = [text[r["start"]:r["end"]].strip()[:400] for r in d.get("highlight_sentence_for_ai", [])[:8]
                 if isinstance(r.get("start"), int) and isinstance(r.get("end"), int)]
-    return float(d["score"]), d.get("label", ""), {"issues": issues, "issue_count": len(d.get("issues", [])), "flagged_passages": passages}
+    return float(d["score"]), d.get("label", ""), {"issues": issues, "issue_count": len(d.get("issues", [])), "type_counts": counts,
+                                                   "flagged_passages": passages, "words_scored": (d.get("stats") or {}).get("wordCount")}
 
 
 def lynote(text):
@@ -50,7 +60,8 @@ def lynote(text):
     sig = sorted(d.get("signals", []), key=lambda x: x.get("value", 0) * x.get("weight", 0), reverse=True)
     details = {"conclusion": d.get("conclusion", ""), "signals": [{"name": x.get("name"), "strength": round(x.get("value", 0), 2),
                "note": x.get("note", "")} for x in sig], "flagged_passages": None,
-               "passages_note": "This checker scores the whole document; it doesn't point to specific sentences."}
+               "passages_note": "This checker scores the whole document; it doesn't point to specific sentences.",
+               "words_scored": d.get("word_count")}
     return float(d["score"]), "%s, %s confidence" % (d.get("verdict", "").replace("_", " "), d.get("confidence", "")), details
 
 
@@ -98,30 +109,38 @@ def sentence_lengths(text):
             "min": min(lens), "max": max(lens)}
 
 
-CHECKERS = [
-    ("AI Writing Detector (avoid-ai-writing)", avoid_ai_writing),
-    ("Lynote AI Text Detector (local)", lynote),
+CHECKERS = [   # (id, name, function); the id picks the checker's weight in overall.WEIGHTS
+    ("avoid-ai-writing", "AI Writing Detector (avoid-ai-writing)", avoid_ai_writing),
+    ("lynote", "Lynote AI Text Detector (local)", lynote),
 ]
 
 
-def main():
-    text = sys.stdin.read()
+def check(text, checkers=None):
+    """The runner's whole output for `text` as a dict (main() prints it). `checkers` defaults to CHECKERS (tests pass fakes)."""
     results = []
-    for name, fn in CHECKERS:
+    for cid, name, fn in (CHECKERS if checkers is None else checkers):
         try:
             score, note, details = fn(text)
         except Exception as e:  # a broken checker shouldn't hide the others
             score, note, details = None, "error: %s" % e, {}
-        results.append({"name": name, "score": score, "note": note, "reasons": details})
+        details = dict(details or {})
+        results.append({"id": cid, "name": name, "score": score, "note": note,
+                        "words_scored": details.pop("words_scored", None), "reasons": details})
     scores = [r["score"] for r in results if r["score"] is not None]
-    out = {
-        "words": len(re.findall(r"\S+", text)),
+    words = len(re.findall(r"\S+", text))
+    lengths = sentence_lengths(text)
+    return {
+        "words": words,
         "results": results,
         "average": statistics.mean(scores) if scores else None,
         "median": statistics.median(scores) if scores else None,
-        "sentence_lengths": sentence_lengths(text),
+        "overall": overall(results, words, lengths),
+        "sentence_lengths": lengths,
     }
-    print(json.dumps(out))
+
+
+def main():
+    print(json.dumps(check(sys.stdin.read())))
 
 
 if __name__ == "__main__":

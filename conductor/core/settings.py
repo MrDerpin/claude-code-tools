@@ -18,7 +18,7 @@ def _oklab(h):
 
 def color_warnings(threshold=10):
     """Pairs of dashboard colors closer than ΔE 10 (OKLab x100). A warning only; nothing is blocked."""
-    named = [(MN(), MAIN_COLOR), ("Developer", DEV_COLOR), ("Worker figures", WORKER_COLOR)] + \
+    named = [(MN(), MAIN_COLOR), (DN(), DEV_COLOR), ("Worker figures", WORKER_COLOR)] + \
             [(p.get("role", p["id"]), p.get("color", "")) for p in playbooks()]
     named = [(n, c) for n, c in named if re.fullmatch(r"#[0-9A-Fa-f]{6}", c or "")]
     out = []
@@ -31,9 +31,18 @@ def color_warnings(threshold=10):
     return out
 
 
+def user_text_error(val, what="A name"):
+    """Why a user name or pronouns can't be saved, or "" if they can: no control characters (so the hook's one line
+    stays one line), at most 40 characters. Empty is allowed (it clears the setting)."""
+    if re.search(r"[\x00-\x1f\x7f]", val or ""): return f"{what} can't contain line breaks or control characters."
+    if len(val or "") > 40: return f"{what} can be at most 40 characters."
+    return ""
+
+
 def settings_view():
     c = cfg(); n = {**DEFAULTS["notifications"], **(c.get("notifications") or {})}
     return {"main_name": MN(), "dev_name": DN(),
+            "user_name": c.get("user_name") or "", "user_pronouns": c.get("user_pronouns") or "", "setup_done": bool(c.get("setup_done")),
             "colors": {"main": MAIN_COLOR, "worker": WORKER_COLOR, "dev": DEV_COLOR},
             "roles": [{"id": p["id"], "role": p.get("role", p["id"]), "color": p.get("color", ""), "default": p.get("default_color", "")}
                       for p in playbooks()],

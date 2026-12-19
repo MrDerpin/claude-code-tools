@@ -1,0 +1,14 @@
+{
+  "opens": "window",
+  "view": "work",
+  "name": "Reading list",
+  "icon": "books.vertical",
+  "section": "general",
+  "order": 4,
+  "workers": [
+    "reading-summarizer"
+  ],
+  "about": "Summarizes the PDFs, articles and links you name into one note each (key points, quotes with page numbers, why it matters to you) in your Reading folder, with an index of everything you have read.",
+  "folder_config": "reading_folder",
+  "folder_default": "~/Desktop/Reading"
+}

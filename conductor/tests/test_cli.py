@@ -1,10 +1,10 @@
 """The rest of the CLI: the dashboard's json feed, say, note, locks, settings, playbooks, plugins, context, dev."""
-import json, os, time
+import os, time
 from helpers import ConductorTest
 
 # Every top-level key the Swift app reads from `conductor json` (app/Sources/Model.swift, Store.refresh()).
 APP_KEYS = {"now", "main", "main_name", "dev", "dev_starting", "dev_name", "max_workers", "settings", "usage_alerts",
-            "playbooks", "workers", "solo", "locks", "events", "budget", "examples", "examples_path"}
+            "playbooks", "workers", "review_waiting", "solo", "locks", "events", "budget", "examples", "examples_path"}
 # Keys from before the single main agent (2026-12-18). The app must not depend on them.
 GONE_KEYS = {"conductor", "conductor_count", "conductors", "max_conductors", "judge_workers", "judge_name",
              "judge_model_label", "judge"}
@@ -39,7 +39,6 @@ class DashboardFeed(ConductorTest):
 class QuietFeed(ConductorTest):
     def test_a_second_json_call_writes_nothing_when_nothing_changed(self):
         """Stage 5: the app watches state/ for changes, so the feed it reads must not rewrite state/ itself."""
-        import time
         self.start_session("s-main", role="main")
         self.make_worker("w1", parent="s-main", status="done")
         self.cli("json")
@@ -205,7 +204,7 @@ class Steve(ConductorTest):
 
 
 class MainAgent(ConductorTest):
-    """One main agent, Bob (2026-12-18): drops and typed tasks go straight to them; no routing call, no Orchestrator."""
+    """One main agent, Bob (2026-12-18): drops and typed tasks go straight to him; no routing call, no Orchestrator."""
 
     def drop(self, *args, env=None, check=True):
         return self.cli("drop", *args, env=env, check=check)
@@ -347,3 +346,55 @@ class RecruitingDrill(ConductorTest):
         self.assertNotIn("buckets", ps["recruiting"])
         self.assertEqual(ps["recruiting"]["folder_config"], "recruiting_folder")
         self.assertIn("socratic-tutor", ps["recruiting"]["skills"])
+
+
+class AuditMessages(ConductorTest):
+    """2026-12-18 audit: plugin messages, needs setup, ids in any case, and small polish."""
+
+    def test_plugins_list_shows_needs_setup_and_fits_long_names(self):
+        self.write_config(plugins_added=["studying", "recruiting", "equity-research"])
+        out = self.cli("plugins").stdout
+        study = next(l for l in out.splitlines() if "Studying" in l)
+        self.assertIn("needs setup (conductor plugins setup studying", study)
+        self.assertIn("needs setup (conductor plugins setup recruiting", next(l for l in out.splitlines() if "Recruiting" in l))
+        er = next(l for l in out.splitlines() if "Equity Research" in l)
+        self.assertIn("Equity Research ", er)   # the column is wide enough for the longest name: a space after it
+        rows = {p["id"]: p for p in self.cli_json("plugins", "--json")}
+        self.assertTrue(rows["studying"]["needs_setup"]); self.assertNotIn("needs_setup", rows["equity-research"])
+
+    def test_add_prints_setup_and_pairing_hints_and_ignores_case(self):
+        self.write_config(plugins_added=[])
+        out = self.cli("plugins", "add", "Studying").stdout
+        self.assertIn("Added Studying.", out); self.assertIn("conductor plugins setup studying", out)
+        out = self.cli("plugins", "add", "inbox").stdout
+        self.assertIn("Inbox works best with Writing: conductor plugins add writing", out)
+        self.assertIn("Removed Inbox", self.cli("plugins", "remove", "INBOX").stdout)
+        r = self.cli("plugins", "add", check=False)
+        self.assertNotEqual(r.returncode, 0); self.assertIn("Usage: conductor plugins add <id>", r.stderr)
+        self.cli("plugins", "setup", "Recruiting", "--track", "Consulting", "--folder", os.path.join(self.tmp, "Rec"))
+        self.assertEqual(self.jload(os.path.join(self.home, "config.json"))["recruiting_track"], "Consulting")
+
+    def test_spawning_a_playbook_of_a_plugin_not_added_says_how_to_add_it(self):
+        self.write_config(plugins_added=[])
+        r = self.cli("spawn", "study", "make a guide", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("study is part of Studying, which isn't added: conductor plugins add studying", r.stderr)
+
+    def test_tools_show_the_plugins_display_name(self):
+        self.put(os.path.join(self.home, "plugins", "reading", "tools", "count.py"), '"""count.py <file>: counts."""\n')
+        self.write_config(plugins_added=["ai-check", "reading"])
+        out = self.cli("tools").stdout
+        self.assertIn("[Reading list plugin]", out); self.assertNotIn("[reading plugin]", out)
+
+    def test_worker_prompt_file_ends_with_a_newline_and_steps_stay_numbered(self):
+        self.write_config(plugins_added=["reading"])
+        self.cli("spawn", "reading-summarizer", "summarize it", env={"FAKE_CLAUDE_SLEEP": "20"})
+        text = self.text(self.path("run", "w1.prompt.md"))
+        self.assertTrue(text.endswith("\n"))
+        for line in text.splitlines():
+            if "pdf_text.py" in line or line.startswith("Scripts"): self.assertTrue(line.startswith("   "), line)
+
+    def test_help_lines_are_indented_under_their_command(self):
+        out = self.cli("help").stdout
+        lines = out[out.index("  plugins [--json]"):].splitlines()[1:7]
+        for line in lines: self.assertTrue(line.startswith("      "), line)

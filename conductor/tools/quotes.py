@@ -35,10 +35,11 @@ def summarize(sym, chart, qs, today=None):
     """Pure: turns Yahoo's two answers into one row (tested offline)."""
     today = today or datetime.date.today()
     raw = lambda d, k: (d.get(k) or {}).get("raw") if isinstance(d, dict) and isinstance(d.get(k), dict) else None
-    meta = ((chart.get("chart") or {}).get("result") or [{}])[0].get("meta", {})
-    res = ((qs.get("quoteSummary") or {}).get("result") or [{}])[0]
-    fd, ks = res.get("financialData", {}), res.get("defaultKeyStatistics", {})
-    trend = {t.get("period"): t for t in (res.get("earningsTrend") or {}).get("trend", [])}
+    first = lambda d, k: ((((d or {}).get(k) or {}).get("result") or [None])[0] or {})   # Yahoo sends null for missing parts
+    meta = first(chart, "chart").get("meta") or {}
+    res = first(qs, "quoteSummary")
+    fd, ks = res.get("financialData") or {}, res.get("defaultKeyStatistics") or {}
+    trend = {t.get("period"): t for t in (res.get("earningsTrend") or {}).get("trend") or [] if isinstance(t, dict)}
     fwd = None
     for p in ("0y", "+1y"):
         t = trend.get(p)
@@ -46,7 +47,9 @@ def summarize(sym, chart, qs, today=None):
     eps = raw((fwd or {}).get("earningsEstimate", {}), "avg"); rev = raw((fwd or {}).get("revenueEstimate", {}), "avg")
     ev, price = raw(ks, "enterpriseValue"), meta.get("regularMarketPrice")
     q_ccy, f_ccy = meta.get("currency"), fd.get("financialCurrency")
-    same = q_ccy == f_ccy or (q_ccy == "GBp" and f_ccy == "GBP")
+    if price is None and eps is None and raw(fd, "targetMeanPrice") is None:
+        return {"ticker": sym, "no_data": True, "note": "Yahoo has no data for it: check the symbol (foreign listings need a suffix like 7203.T)"}
+    same = bool(q_ccy and f_ccy) and (q_ccy == f_ccy or (q_ccy == "GBp" and f_ccy == "GBP"))   # unknown currency: no ratios
     px = price / 100 if price and q_ccy == "GBp" else price  # pence quote vs pound estimates
     pe = round(px / eps, 1) if px and eps and eps > 0 and same else None
     odd = pe is not None and pe > 500  # a P/E this high almost always means a broken EPS value in the feed
@@ -59,7 +62,9 @@ def summarize(sym, chart, qs, today=None):
             "note": "; ".join(x for x in (
                 "EPS looks broken in the feed (P/E over 500x): check another source" if odd else "",
                 ("price in pence, estimates in pounds" if q_ccy == "GBp" and same else
-                     "" if same else f"estimates are in {f_ccy}, the price in {q_ccy}: convert before comparing")) if x)}
+                     "" if same or not (eps or rev) else
+                     f"estimates are in {f_ccy}, the price in {q_ccy}: convert before comparing" if q_ccy and f_ccy else
+                     "currency of the estimates unknown: no ratios")) if x)}
 
 
 def main(argv):
@@ -77,6 +82,7 @@ def main(argv):
     print(f"Source: Yahoo Finance, pulled {datetime.datetime.now():%Y-%m-%d %H:%M} local time.")
     for r in rows:
         if "error" in r: print(f"  {r['ticker']}: couldn't fetch ({r['error']})"); continue
+        if r.get("no_data"): print(f"  {r['ticker']}: no data ({r['note']})"); continue
         f = lambda v, p="{:,.2f}": (("{:.3g}" if p == "{:,.2f}" and 0 < abs(v) < 0.1 else p).format(v)
                                     if isinstance(v, (int, float)) else "–")
         print(f"  {r['ticker']}: {f(r['price'])} {r['currency']}  PT {f(r['pt_mean'])} ({r['analysts'] or 0} analysts)  "

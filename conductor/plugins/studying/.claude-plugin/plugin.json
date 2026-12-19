@@ -1,0 +1,5 @@
+{
+  "name": "studying",
+  "description": "Skills the Studying plugin brings to Bob and its Workers. socratic-tutor is vendored from github.com/janestreet/agent_skills (MIT), commit 7c6715c (2026-11-03).",
+  "version": "1.0.0"
+}

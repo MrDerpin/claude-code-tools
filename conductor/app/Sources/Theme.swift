@@ -43,8 +43,9 @@ func applyTheme(_ st: AppSettings) {
     nsBlue = nsColor(hex: st.colors["dev"] ?? "#00A2FF")
 }
 
-enum AppSheet: Identifiable {
+enum AppSheet: Identifiable, Hashable {
     case settings, quickStart, welcome, plugins
+    case changes(wid: String, role: String)   // a Worker's Changes sheet (WorkerChanges.swift), shown from the window so a tab switch can't close it
     var id: Int { hashValue }
 }
 

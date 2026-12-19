@@ -2,7 +2,7 @@
 without Fable (another model answers), or fails like a logged-out one. The dropdowns (settings_view) list only usable
 models, plus a saved one that isn't, and `settings set model.*` refuses a model the check ruled out."""
 import json, os
-from helpers import ConductorTest
+from helpers import ConductorTest, read_file
 
 FAKE = r'''#!/usr/bin/env python3
 import json, os, sys
@@ -33,16 +33,17 @@ class ModelCheck(ConductorTest):
         d = self.models("--refresh")
         self.assertEqual(d["unavailable"], ["claude-fable-5-2"])
         self.assertEqual(self.choices(), ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"])
-        argv = open(os.path.join(self.fakelog, "probe-claude-haiku-5-5")).read()
+        argv = read_file(os.path.join(self.fakelog, "probe-claude-haiku-5-5"))
         for flag in ("--setting-sources project", "--no-session-persistence", "--strict-mcp-config", "--tools"):
             self.assertIn(flag, argv)   # no hooks from user settings, nothing saved, no tools
         self.assertEqual(self.read_dir("sessions"), [])   # the check never shows up as a session
 
     def test_logged_out_check_hides_nothing_and_keeps_the_last_result(self):
-        self.assertIn("Couldn't check", self.cli("models", "--refresh", env={"FAKE_LOGGED_OUT": "1"}).stdout)
+        r = self.cli("models", "--refresh", env={"FAKE_LOGGED_OUT": "1"}, check=False)
+        self.assertIn("Couldn't check", r.stdout); self.assertEqual(r.returncode, 1)   # install.sh then says how to log in
         self.assertEqual(len(self.choices()), 4)
         self.models("--refresh")
-        self.models("--refresh", env={"FAKE_LOGGED_OUT": "1"})
+        self.cli("models", "--refresh", env={"FAKE_LOGGED_OUT": "1"}, check=False)
         self.assertNotIn("Fable 5.2", self.choices())
 
     def test_if_stale_checks_only_when_old(self):
@@ -50,7 +51,7 @@ class ModelCheck(ConductorTest):
         for f in os.listdir(self.fakelog): os.remove(os.path.join(self.fakelog, f))
         self.models("--if-stale")
         self.assertEqual(os.listdir(self.fakelog), [])
-        path = self.path("models.json"); data = json.load(open(path)); data["checked"] -= 8 * 86400
+        path = self.path("models.json"); data = json.loads(read_file(path)); data["checked"] -= 8 * 86400
         with open(path, "w") as f: json.dump(data, f)
         self.models("--if-stale")
         self.assertEqual(len(os.listdir(self.fakelog)), n)

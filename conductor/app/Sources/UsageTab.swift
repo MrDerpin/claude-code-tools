@@ -135,6 +135,61 @@ struct UsageChart: View {
     }
 }
 
+/// One row of `conductor usage --by-plugin --json`: a plugin's Workers (or Bob's or Steve's own sessions) over 7 days.
+struct PluginCost: Identifiable {
+    let id, name: String; let cost, saved: Double; let tokens, workers: Int
+    /// Runs on the poll queue (Store.loadUsage).
+    static func load() -> [PluginCost] {
+        guard let j = (try? JSONSerialization.jsonObject(with: runCLI(["usage", "--by-plugin", "--days", "7", "--json"]))) as? J else { return [] }
+        return ((j["groups"] as? [J]) ?? []).map {
+            PluginCost(id: $0.s("id"), name: $0.s("name"), cost: $0.d("cost") ?? 0, saved: $0.d("saved") ?? 0,
+                       tokens: $0.i("tokens") ?? 0, workers: $0.i("workers") ?? 0)
+        }
+    }
+}
+
+/// "By plugin (7 days)": one bar per plugin, sorted by cost. One series, so one hue and no legend.
+struct PluginCostCard: View {
+    let rows: [PluginCost]
+    var body: some View {
+        let maxV = max(rows.map(\.cost).max() ?? 0, 0.0001)
+        let tint = Color(hex: "#4A90D9")
+        Card {
+            VStack(alignment: .leading, spacing: 8) {
+                if rows.isEmpty { Text("Nothing ran in the last 7 days.").foregroundColor(.secondary) }
+                if !rows.isEmpty {
+                    HStack {
+                        Text("Plugin").frame(width: 150, alignment: .leading)
+                        Text("Cost").frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Workers").frame(width: 70, alignment: .trailing); Text("Tokens").frame(width: 70, alignment: .trailing)
+                        Text("Saved vs Opus").frame(width: 100, alignment: .trailing)
+                    }.font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                }
+                ForEach(rows) { r in
+                    HStack {
+                        Text(r.name).lineLimit(1).frame(width: 150, alignment: .leading)
+                        HStack(spacing: 8) {
+                            GeometryReader { g in
+                                RoundedRectangle(cornerRadius: 3).fill(tint)
+                                    .frame(width: max(2, g.size.width * CGFloat(r.cost / maxV)), height: 10)
+                                    .frame(maxHeight: .infinity, alignment: .center)
+                            }
+                            .frame(height: 14)
+                            Text(money(r.cost)).frame(width: 64, alignment: .trailing)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(r.workers > 0 ? "\(r.workers)" : "–").frame(width: 70, alignment: .trailing).foregroundColor(.secondary)
+                        Text(tokens(r.tokens)).frame(width: 70, alignment: .trailing).foregroundColor(.secondary)
+                        Text(r.saved >= 0.005 ? money(r.saved) : "–").frame(width: 100, alignment: .trailing)
+                    }
+                    .font(.caption.monospacedDigit())
+                    .help("\(r.name): \(money(r.cost)) · \(r.workers) Worker\(r.workers == 1 ? "" : "s") · \(tokens(r.tokens)) tokens")
+                }
+            }
+        }
+    }
+}
+
 struct UnevenRoundedBars: View {
     let height: CGFloat; let highlighted: Bool
     var body: some View {
@@ -206,6 +261,15 @@ struct UsageView: View {
                     }
                 }
             }
+            HStack {
+                Text("By plugin (7 days)").font(.title3.weight(.semibold))
+                Spacer()
+                if !u.byPlugin.isEmpty {
+                    Text("\(money(u.byPlugin.reduce(0) { $0 + $1.cost })) · \(u.byPlugin.reduce(0) { $0 + $1.workers }) Workers · \(money(u.byPlugin.reduce(0) { $0 + $1.saved })) saved vs Opus")
+                        .font(.callout).foregroundColor(.secondary)
+                }
+            }
+            PluginCostCard(rows: u.byPlugin)
             if let cc = u.mainCost { Text("\(store.snap.mainName)'s own session so far: \(money(cc))").font(.caption).foregroundColor(.secondary) }
             Text("$ are estimates at Anthropic's public API list prices (the same table as the Claude Usage tool), not what your plan bills.")
                 .font(.caption2).foregroundColor(.secondary)

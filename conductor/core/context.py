@@ -2,7 +2,7 @@
 Also the no-model matcher that files dropped examples into the right bucket."""
 import os, re, shutil, time
 
-from .config import EXAMPLES, HOME, OLD_EXAMPLES
+from .config import EXAMPLES, HOME, cfg, lines, read_text
 from .ports import buckets as plugin_buckets
 
 
@@ -17,14 +17,30 @@ from .ports import buckets as plugin_buckets
 CORE_KINDS = {
     "you": ("You", "Your preferences, background and memory: what the main agent and every Worker should know about you.", False),
 }
-CORE_ORDER = ("you", "writing", "modeling", "equity-research", "powerpoint")   # Context tab order; other template folders follow
+CORE_ORDER = ("you",)   # Context tab order: you/ first, other template folders next, then each added plugin's
 
 
-MIGRATE = {"writing": "writing", "formatting": "writing", "models": "modeling", "decks": "powerpoint",
-           "emails": "writing", "writeups": "writing", "powerpoints": "powerpoint"}
+SKIP_NAMES = {"README.md", "NOTES.md", "style.json", ".DS_Store"}   # style.json: measured from the samples, not one itself
+OFFICE = (".docx", ".pptx", ".xlsx")
 
 
-SKIP_NAMES = {"README.md", "NOTES.md", ".DS_Store"}
+def refresh_style(dpath):
+    """Runs tools/style_extract.py --write on a bucket before it's learned (no model, about a second), so every learned
+    folder also has style.json: its fonts and sizes, measured. Returns one line to print, or None when the folder has no
+    Office samples. Never raises: a failure is reported in the line and learning goes on (2026-12-18)."""
+    try: names = os.listdir(dpath)
+    except OSError: return None
+    if not any(n.lower().endswith(OFFICE) and not n.startswith(("~$", ".")) for n in names): return None
+    import subprocess, sys
+    kind = os.path.basename(dpath.rstrip("/"))
+    try:
+        r = subprocess.run([sys.executable, os.path.join(HOME, "tools", "style_extract.py"), dpath, "--write"],
+                           capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"{kind}: style.json not updated ({type(e).__name__})."
+    out = (r.stdout.strip().splitlines() or [""])[-1] if r.returncode == 0 else \
+          (r.stderr.strip().splitlines() or ["style_extract failed"])[-1]
+    return f"{kind}: {out}" if r.returncode == 0 or out.startswith("Kept") else f"{kind}: style.json not updated: {out}"
 
 
 TEMPLATE = os.path.join(HOME, "context-template")
@@ -32,7 +48,7 @@ TEMPLATE = os.path.join(HOME, "context-template")
 
 def _readme_title(dpath, default):
     try:
-        for line in open(os.path.join(dpath, "README.md")):
+        for line in lines(os.path.join(dpath, "README.md"), encoding="utf-8", errors="replace"):
             if line.startswith("# "): return line[2:].strip() or default
     except OSError: pass
     return default
@@ -40,7 +56,7 @@ def _readme_title(dpath, default):
 
 def _readme_use_for(dpath):
     try:
-        for line in open(os.path.join(dpath, "README.md")):
+        for line in lines(os.path.join(dpath, "README.md"), encoding="utf-8", errors="replace"):
             if line.lower().startswith("use for:"): return line.split(":", 1)[1].strip()
     except OSError: pass
     return ""
@@ -65,38 +81,34 @@ def known_kinds():
     return out
 
 
-def _migrate_old_examples():
-    """One-time move of the old examples/ folders into context/ buckets (2026-12-03): writing -> writing, formatting ->
-    writing (writing/formatting until t43), models -> modeling, decks -> powerpoint, anything else -> context/<same name>. Moves the user's
-    files and NOTES.md, never overwrites a file already in context/, and leaves examples/ as a stub that points here."""
-    if not os.path.isdir(OLD_EXAMPLES) or os.path.exists(os.path.join(OLD_EXAMPLES, ".moved-to-context")): return
-    for k in sorted(os.listdir(OLD_EXAMPLES)):
-        src = os.path.join(OLD_EXAMPLES, k)
-        if k.startswith(".") or not os.path.isdir(src): continue
-        dst = os.path.join(EXAMPLES, MIGRATE.get(k, k)); os.makedirs(dst, exist_ok=True)
-        for f in os.listdir(src):
-            if f in ("README.md", ".DS_Store") or os.path.exists(os.path.join(dst, f)): continue
-            shutil.move(os.path.join(src, f), os.path.join(dst, f))
-    for name, text in (("README.md", "# Moved\n\nYour work examples now live in the context folder: " + EXAMPLES + "\n"),
-                       ("INDEX.md", "# Moved\n\nWorkers: read " + os.path.join(EXAMPLES, "INDEX.md") + " instead.\n"),
-                       (".moved-to-context", time.strftime("%Y-%m-%d") + "\n")):
-        with open(os.path.join(OLD_EXAMPLES, name), "w") as f: f.write(text)
+def left_buckets():
+    """Buckets of plugins uninstalled from a link ({bucket: plugin name}, config.json left_buckets, written by
+    `plugins uninstall`): handled like a removed plugin's, and never learned (2026-12-18)."""
+    v = cfg().get("left_buckets")
+    return {k: x for k, x in v.items() if isinstance(k, str)} if isinstance(v, dict) else {}
 
 
 def _bucket_dirs(kinds):
-    """Every section folder: the known buckets plus any other top-level folder the user added (or a removed plugin left)."""
+    """Every section folder: the known buckets plus any other top-level folder the user added (or a removed plugin left).
+    A removed or uninstalled plugin's folder that still holds only the README we made is hidden (it comes back if the
+    plugin is added again); once it has files of the user's, it stays."""
     top = sorted(k for k in os.listdir(EXAMPLES) if os.path.isdir(os.path.join(EXAMPLES, k)) and not k.startswith("."))
-    return [k for k in kinds if os.path.isdir(os.path.join(EXAMPLES, k))] + [k for k in top if k not in kinds]
+    from .ports import installed
+    plugin_buckets_all = {b for p in installed() for b in (os.listdir(os.path.join(p["dir"], "context-template"))
+                          if os.path.isdir(os.path.join(p["dir"], "context-template")) else [])} | set(left_buckets())
+    def untouched(k):
+        return all(f in ("README.md", ".DS_Store") for f in os.listdir(os.path.join(EXAMPLES, k)))
+    return [k for k in kinds if os.path.isdir(os.path.join(EXAMPLES, k))] + \
+           [k for k in top if k not in kinds and not (k in plugin_buckets_all and untouched(k))]
 
 
 def ensure_examples(kinds=None):
-    """Make sure context/ has its buckets, each with a README. Moves an old examples/ folder in first. Seeds each README
+    """Make sure context/ has its buckets, each with a README. Seeds each README
     from its template (context-template/ for You, the plugin's context-template/ for the rest), else writes a short one.
     Only ever creates folders and missing README.md files and writes INDEX.md: it never touches CONTEXT.md or any file
     the user (or an agent) puts in a bucket, and never deletes a bucket whose plugin was removed."""
     kinds = kinds or known_kinds()
     os.makedirs(EXAMPLES, exist_ok=True)
-    _migrate_old_examples()
     for k, (title, desc, _learn, tp) in kinds.items():
         dpath = os.path.join(EXAMPLES, k); os.makedirs(dpath, exist_ok=True)
         rp = os.path.join(dpath, "README.md")
@@ -125,40 +137,110 @@ def _use_for(dpath, kind, kinds):
     return _readme_use_for(dpath) or (kinds[kind][1] if kind in kinds else kind.replace("-", " ").replace("_", " "))
 
 
+# Context health (2026-12-18). `learn` hands one Haiku Worker (playbooks/learn-style) the whole folder, and it reads every
+# sample in full before writing NOTES.md; the READMEs ask for 2-3. A typical sample (a report, a deck's text, a model's
+# sheets) is 5-15k tokens, so 10 files already fill about half of Haiku's 200k-token context: past that, Learn either runs
+# out of room or skims. 25 MB catches a few huge files (exported data, big decks) that would do the same.
+MAX_SAMPLES = 10
+MAX_SAMPLE_MB = 25
+# Every Worker in that area reads the whole NOTES.md on every job; the playbook asks for at most ~40 short rules
+# (~600-1,000 words). 2,500 words is well past that: relearning trims it back.
+LONG_NOTES_WORDS = 2500
+OLD_NOTES_DAYS = 90
+NEEDS_LEARN = ("not learned", "out of date", "long")   # the health states a click on Learn fixes
+
+
+def _size(path):
+    """Bytes in a sample: a file's size, or everything inside a folder. Never follows a symlink the user put in a section."""
+    try: st = os.lstat(path)
+    except OSError: return 0
+    if not os.path.isdir(path) or os.path.islink(path): return st.st_size
+    total = 0
+    for dp, _, fns in os.walk(path):
+        for fn in fns:
+            try: total += os.lstat(os.path.join(dp, fn)).st_size
+            except OSError: pass
+    return total
+
+
+def _words(path):
+    try: return len(read_text(path, encoding="utf-8", errors="replace").split())
+    except OSError: return 0
+
+
+def health(learn, files, size, newest, notes_at, notes_words, now=None):
+    """(state, one plain reason) for a bucket. States: ok, empty, too many samples, not learned, out of date, long.
+    A plain-context bucket (learn off) can only be empty or ok."""
+    now = now or time.time()
+    if not files and not (learn and notes_at):
+        return "empty", ("Add 2-3 samples of your work, then click Learn." if learn else "Add files you want Workers to read.")
+    if not learn: return "ok", ""
+    if files and (files > MAX_SAMPLES or size > MAX_SAMPLE_MB * 1e6):
+        why = f"{files} samples" if files > MAX_SAMPLES else f"{size / 1e6:.0f} MB of samples"
+        return "too many samples", f"{why}: Learn reads all of them at once. Keep your best 2-3 (up to {MAX_SAMPLES})."
+    if not notes_at: return "not learned", "Samples are here but no notes yet. Click Learn."
+    if files and newest > notes_at: return "out of date", "Samples were added or changed after the notes were written."
+    age = int((now - notes_at) // 86400)
+    if files and age > OLD_NOTES_DAYS: return "out of date", f"Notes are {age} days old. Relearn to refresh them."
+    if notes_words > LONG_NOTES_WORDS:
+        return "long", (f"Notes are {notes_words:,} words, and Workers read all of them on every job."
+                        + (" Relearn to tighten them." if files else " Trim them by hand."))
+    return "ok", ""
+
+
 def examples_status():
     kinds = known_kinds()
     ensure_examples(kinds)
+    left = left_buckets()
     out = []
+    now = time.time()
     for k in _bucket_dirs(kinds):
         dpath = os.path.join(EXAMPLES, k)
-        learn = kinds[k][2] if k in kinds else True
+        learn = kinds[k][2] if k in kinds else k not in left
         files = [f for f in os.listdir(dpath) if f not in SKIP_NAMES and not f.startswith((".", "~$"))]
-        newest = max([os.lstat(os.path.join(dpath, f)).st_mtime for f in files] or [0])   # lstat: never follow a symlink (e.g. studying/F26 -> Desktop)
+        newest = max([os.lstat(os.path.join(dpath, f)).st_mtime for f in files] or [0])   # lstat: never follow a symlink the user put in a section
         notes = os.path.join(dpath, "NOTES.md")
         nt = os.path.getmtime(notes) if os.path.exists(notes) and learn else 0
         state = "learned" if nt and nt >= newest else ("ready" if files else ("notes" if nt else "empty"))
         if nt and files and newest > nt: state = "stale"
         if not learn: state = "context" if files else "empty"
         title = kinds[k][0] if k in kinds else _readme_title(dpath, _use_for(dpath, k, kinds))
+        size = sum(_size(os.path.join(dpath, f)) for f in files)
+        words = _words(notes) if nt else 0
+        h, why = health(learn, len(files), size, newest, nt, words, now)
         out.append({"kind": k, "title": title, "desc": _use_for(dpath, k, kinds), "files": len(files), "has_notes": bool(nt),
                     "state": state, "path": dpath, "notes_at": nt or None, "custom": k not in kinds,
-                    "bucket": k.split("/")[0], "learn": learn})
+                    "learn": learn, "size": size, "notes_words": words,
+                    "notes_age_days": round((now - nt) / 86400, 1) if nt else None,
+                    "health": h, "health_reason": why, "can_learn": h in NEEDS_LEARN and bool(files)})
     write_examples_index(out)
     return out
 
 
+def health_summary(st):
+    """The Context tab's one-line summary: folders that need something (not learned, out of date, long, too many
+    samples), and empty ones counted apart (a new install has several, and they're not a problem)."""
+    n = sum(1 for e in st if e.get("health", "ok") not in ("ok", "empty"))
+    empty = sum(1 for e in st if e.get("health") == "empty")
+    need = f"{n} folder{'s' if n != 1 else ''} need{'s' if n == 1 else ''} attention"
+    gone = f"{empty} {'is' if empty == 1 else 'are'} empty"
+    text = (f"{need}, {gone}." if n and empty else f"{need}." if n else
+            f"Nothing needs attention. {empty} folder{'s' if empty != 1 else ''} {'is' if empty == 1 else 'are'} empty." if empty else "All folders look good.")
+    return {"attention": n, "empty": empty, "text": text}
+
+
 def write_examples_index(st):
-    """examples/INDEX.md: one line per section so a Worker can pick the right notes without reading them all."""
+    """context/INDEX.md: one line per section so a Worker can pick the right notes without reading them all."""
     rows = ["# Style notes index", "",
             "Generated by the dashboard. Don't edit by hand. Workers: read only the ONE NOTES.md whose \"Use for\" best matches your",
-            "task (e.g. a PEVC research model vs a personal coverage model). If none matches, use the general folder your playbook names.", "",
+            "task (e.g. a club research model vs a personal coverage model). If none matches, use the general folder your playbook names.", "",
             "| Section | Use for | Notes |", "|---|---|---|"]
     for e in st:
         if e["has_notes"]: rows.append(f"| {e['kind']} | {e['desc'][:140]} | {os.path.join(e['path'], 'NOTES.md')} |")
     text = "\n".join(rows) + "\n"
     p = os.path.join(EXAMPLES, "INDEX.md")
     try:
-        if open(p).read() == text: return
+        if read_text(p) == text: return
     except OSError: pass
     with open(p, "w") as f: f.write(text)
 

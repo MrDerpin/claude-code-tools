@@ -1,4 +1,4 @@
-// AI Check (a plugin window): local AI-writing checkers plus an optional Haiku synthesis.
+// AI Check (a plugin window): local AI-writing checkers and their weighted Overall (no model), plus an on-demand Haiku "Deeper look".
 // Part of Claude Dashboard (app/Sources/); build with `bash app/build.sh`.
 import AppKit
 import SwiftUI
@@ -32,7 +32,7 @@ func extractText(_ u: URL) -> (text: String?, error: String?) {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         p.environment = env
-        let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return (nil, "\(name): couldn't start python3 to read it.") }
         let data = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
         if p.terminationStatus == 0, let s = String(data: data, encoding: .utf8), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return (s, nil) }
@@ -54,7 +54,12 @@ struct SentenceLengths { let sentences: Int; let mean: Double; let sd: Double; l
          "\(outside) of \(sentences) are \(outsideBy)+ words from the mean (\(shorter) shorter, \(longer) longer)"]
     }
 }
-struct AICheckRun { let words: Int; let results: [AICheckResult]; let average: Double?; let median: Double?; var lengths: SentenceLengths? = nil; let text: String; var raw = Data() }
+/// The runner's "overall" (app/checkers/overall.py): weighted average of the checkers that scored, verdict, top reasons. No model.
+struct AICheckOverall { let score: Double; let verdict: String; let level: String; let reasons: [String]; let note: String
+    var lines: [String] { ["Overall: \(pct(score)) · \(verdict)"] + reasons.map { "- " + $0 } + [note] }
+}
+struct AICheckRun { let words: Int; let results: [AICheckResult]; let average: Double?; let median: Double?; var lengths: SentenceLengths? = nil
+    var overall: AICheckOverall? = nil; var shares: [String: Double] = [:]; let text: String; var raw = Data() }
 
 /// Runs the checker runner on `text` (blocking; call off the main thread).
 func runAIChecks(_ text: String) -> (run: AICheckRun?, error: String?) {
@@ -67,10 +72,15 @@ func runAIChecks(_ text: String) -> (run: AICheckRun?, error: String?) {
     let inp = Pipe(), out = Pipe(), err = Pipe()
     p.standardInput = inp; p.standardOutput = out; p.standardError = err
     do { try p.run() } catch { return (nil, "Couldn't start the checkers (python3 not found).") }
-    // the runner reads all of stdin before it writes anything, so write, close, then read
-    inp.fileHandleForWriting.write(text.data(using: .utf8) ?? Data()); try? inp.fileHandleForWriting.close()
+    // stdin is written and stderr drained on their own threads, so a runner that dies early or writes a lot of errors
+    // can't leave the app stuck on a full pipe (SIGPIPE is ignored at launch, so a dead reader can't kill the app)
+    let payload = text.data(using: .utf8) ?? Data()
+    DispatchQueue.global().async { inp.fileHandleForWriting.write(payload); try? inp.fileHandleForWriting.close() }
+    var errData = Data(); let errDone = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async { errData = err.fileHandleForReading.readDataToEndOfFile(); errDone.signal() }
     let data = out.fileHandleForReading.readDataToEndOfFile()
-    let e = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    errDone.wait()
+    let e = String(data: errData, encoding: .utf8) ?? ""
     p.waitUntilExit()
     guard p.terminationStatus == 0, let j = try? JSONSerialization.jsonObject(with: data) as? J else {
         return (nil, "The checkers failed: " + (e.split(separator: "\n").last.map(String.init) ?? "no output"))
@@ -80,7 +90,15 @@ func runAIChecks(_ text: String) -> (run: AICheckRun?, error: String?) {
         guard let n = x.i("sentences"), let m = x.d("mean"), let sd = x.d("sd") else { return nil }
         return SentenceLengths(sentences: n, mean: m, sd: sd, outsideBy: x.i("outside_by") ?? 0, outside: x.i("outside") ?? 0, shorter: x.i("shorter") ?? 0, longer: x.i("longer") ?? 0)
     }
-    return (AICheckRun(words: j.i("words") ?? 0, results: rs, average: j.d("average"), median: j.d("median"), lengths: sl, text: text, raw: data), nil)
+    let o = j["overall"] as? J
+    let ov = o.flatMap { x -> AICheckOverall? in
+        guard let sc = x.d("score") else { return nil }
+        return AICheckOverall(score: sc, verdict: x.s("verdict"), level: x.s("level"), reasons: x["reasons"] as? [String] ?? [], note: x.s("note"))
+    }
+    var shares: [String: Double] = [:]   // checker name -> its share of the Overall
+    for w in (o?["weights"] as? [J] ?? []) { if let sh = w.d("share") { shares[w.s("name")] = sh } }
+    return (AICheckRun(words: j.i("words") ?? 0, results: rs, average: j.d("average"), median: j.d("median"), lengths: sl,
+                       overall: ov, shares: shares, text: text, raw: data), nil)
 }
 
 func pct(_ v: Double) -> String { String(format: "%.2f%%", v) }
@@ -94,22 +112,19 @@ final class AICheckModel: ObservableObject {
     @Published var running = false
     @Published var run: AICheckRun?
     @Published var error = ""
-    @Published var synthId = ""        // the Synthesis Worker for the latest run
+    @Published var synthId = ""        // the Deeper look (ai-synthesis) Worker for the latest run, only after the button is clicked
     @Published var synthError = ""
     @Published var synthStarting = false
-    @Published var synthNote = ""          // gray line above a reused Synthesis
-    @Published var synthSkipped: AICheckRun?   // low-scoring run that got no Synthesis (button runs it anyway)
-    /// Runs averaging under this percent get no automatic Synthesis Worker (t29).
-    static let synthMinAverage = 15.0
+    @Published var synthNote = ""          // gray line above a reused Deeper look
     private var reports: [String: String] = [:]
-    static var synthOn: Bool { UserDefaults.standard.object(forKey: "aiSynthesis") as? Bool ?? true }
 
-    /// Saves the run to state/aicheck/<time>/ (check.json = the runner's output with each checker's reasons, text.txt)
-    /// and starts an ai-synthesis Worker there (plugins/ai-check/playbooks/ai-synthesis, Haiku). Its report is the Synthesis box.
-    /// A Synthesis still running for an older run is stopped first. Keeps the 20 newest run folders.
+    /// Deeper look (Haiku), only when its button is clicked, never automatic. Saves the run to state/aicheck/<time>/
+    /// (check.json = the runner's output with each checker's reasons and the Overall, text.txt) and starts an ai-synthesis
+    /// Worker there (plugins/ai-check/playbooks/ai-synthesis, Haiku). Its report is the Deeper look box.
+    /// The same text as an earlier Deeper look reuses that report (no Worker) unless `force`. Keeps the 20 newest run folders.
     func startSynthesis(_ r: AICheckRun, force: Bool = false) {
         let old = synthId
-        synthId = ""; synthError = ""; synthNote = ""; synthSkipped = nil; synthStarting = true
+        synthId = ""; synthError = ""; synthNote = ""; synthStarting = true
         DispatchQueue.global(qos: .userInitiated).async {
             let root = toolFolder + "/state/aicheck"
             let fm = FileManager.default
@@ -124,16 +139,11 @@ final class AICheckModel: ObservableObject {
                 if !old.isEmpty && old != eid { runCLI(["kill", old]) }
                 DispatchQueue.main.async {
                     self.synthStarting = false; self.synthId = eid
-                    self.synthNote = "Same text as the run at \(when), reusing its synthesis (no new Worker)."
+                    self.synthNote = "Same text as the run at \(when), reusing its Deeper look (no new Worker)."
                 }
                 return
             }
             if !old.isEmpty { runCLI(["kill", old]) }
-            // (2) Little to act on: skip unless asked.
-            if !force, let a = r.average, a < AICheckModel.synthMinAverage {
-                DispatchQueue.main.async { self.synthStarting = false; self.synthSkipped = r }
-                return
-            }
             let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"
             let stamp = f.string(from: Date())
             let dir = root + "/" + stamp
@@ -150,28 +160,36 @@ final class AICheckModel: ObservableObject {
             }
             DispatchQueue.main.async {
                 self.synthStarting = false
-                if id.isEmpty { self.synthError = "Couldn't start the Synthesis Worker. " + (res.err.isEmpty ? out : res.err).trimmingCharacters(in: .whitespacesAndNewlines) }
+                if id.isEmpty { self.synthError = "Couldn't start the Deeper look Worker. " + (res.err.isEmpty ? out : res.err).trimmingCharacters(in: .whitespacesAndNewlines) }
                 else { self.synthId = id }
             }
         }
     }
     /// The Worker's report once it exists (read once, then cached).
+    private var missedAt: [String: Date] = [:]
     func report(_ id: String) -> String? {
         if let r = reports[id] { return r }
-        guard let r = try? String(contentsOfFile: toolFolder + "/state/results/\(id).md", encoding: .utf8) else { return nil }
+        if let t = missedAt[id], Date().timeIntervalSince(t) < 2 { return nil }   // not there yet: look again at most every 2 s
+        guard let r = try? String(contentsOfFile: toolFolder + "/state/results/\(id).md", encoding: .utf8) else { missedAt[id] = Date(); return nil }
         let t = r.trimmingCharacters(in: .whitespacesAndNewlines); reports[id] = t; return t
     }
 
     /// Appends each file's text to the box (so what gets checked is always visible and editable).
-    func add(_ urls: [URL]) {
+    /// Reading runs off the main thread (a big .docx/.pdf, or python for a .pptx, would freeze the window).
+    func add(_ urls: [URL], done: (() -> Void)? = nil) {   // `done` runs on the main thread once the text is in (render test)
         problems = []
-        for u in urls {
-            let r = extractText(u)
-            if let t = r.text {
-                let body = t.trimmingCharacters(in: .whitespacesAndNewlines)
-                text = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? body : text + "\n\n" + body
-                if !files.contains(u.lastPathComponent) { files.append(u.lastPathComponent) }
-            } else if let e = r.error { problems.append(e) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let read = urls.map { ($0, extractText($0)) }
+            DispatchQueue.main.async {
+                for (u, r) in read {
+                    if let t = r.text {
+                        let body = t.trimmingCharacters(in: .whitespacesAndNewlines)
+                        self.text = self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? body : self.text + "\n\n" + body
+                        if !self.files.contains(u.lastPathComponent) { self.files.append(u.lastPathComponent) }
+                    } else if let e = r.error { self.problems.append(e) }
+                }
+                done?()
+            }
         }
     }
     func start() {
@@ -181,21 +199,28 @@ final class AICheckModel: ObservableObject {
             let r = runAIChecks(t)
             DispatchQueue.main.async {
                 self.running = false
-                if let x = r.run { self.run = x; if AICheckModel.synthOn && x.average != nil { self.startSynthesis(x) } } else { self.error = r.error ?? "" }
+                if let x = r.run { self.run = x; self.dropSynthesis() } else { self.error = r.error ?? "" }
             }
         }
     }
-    func clear() { text = ""; files = []; problems = []; run = nil; error = ""; synthError = ""; synthNote = ""; synthSkipped = nil }
-    /// The results block as plain text, in the same layout as the tab.
+    /// A new run or Clear hides the last run's Deeper look and stops its Worker if it's still going (a finished one is left alone by `kill`).
+    func dropSynthesis() {
+        let old = synthId
+        synthId = ""; synthError = ""; synthNote = ""; synthStarting = false
+        if !old.isEmpty { DispatchQueue.global(qos: .utility).async { _ = runCLI(["kill", old]) } }
+    }
+    func clear() { text = ""; files = []; problems = []; run = nil; error = ""; dropSynthesis() }
+    /// The results block as plain text, in the same layout as the window (Overall first).
     func resultLines(_ r: AICheckRun) -> [String] {
-        r.results.compactMap { x in x.score.map { "\(x.name): \(pct($0))" } } + (r.lengths.map { [""] + $0.lines } ?? [])
+        (r.overall.map { $0.lines + [""] } ?? [])
+        + r.results.compactMap { x in x.score.map { "\(x.name): \(pct($0))" + (r.shares[x.name].map { " (weight \(Int(($0 * 100).rounded()))%)" } ?? "") } }
+        + (r.lengths.map { [""] + $0.lines } ?? [])
     }
 }
 
 struct AICheckView: View {
     @ObservedObject var m = AICheckModel.shared
     @EnvironmentObject var store: Store
-    @AppStorage("aiSynthesis") private var synthOn = true
     @State private var hovering = false
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -246,48 +271,84 @@ struct AICheckView: View {
                 let words = m.text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
                 Text("\(words) words · checkers run on this Mac only").font(.caption).foregroundColor(.secondary)
                 Spacer()
-                Toggle("Synthesis", isOn: $synthOn).toggleStyle(.checkbox).font(.caption)
-                    .help("After each check, a Haiku Worker reads the checker reasons, your text and context/writing/NOTES.md and writes the Synthesis (sends the text to Claude; about $0.01 per check).")
                 if m.running { ProgressView().controlSize(.small) }
                 Button("Clear") { m.clear() }.disabled(m.text.isEmpty && m.run == nil && m.files.isEmpty)
                 Button("Run Checks") { m.start() }
                     .buttonStyle(.borderedProminent).tint(mainOrange)
-                    .keyboardShortcut(.return, modifiers: .command)
                     .disabled(m.running || m.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if !m.error.isEmpty { Text(m.error).font(.callout).foregroundColor(.red) }
-            if let r = m.run { AICheckResults(r: r, stale: r.text != m.text, lines: m.resultLines(r)) }
+            if let r = m.run {
+                AICheckResults(r: r, stale: r.text != m.text, lines: m.resultLines(r))
+                overallCard(r)
+            }
             if m.run != nil && (m.synthStarting || !m.synthId.isEmpty || !m.synthError.isEmpty) { synthesisBox }
         }
     }
 
-    /// The Synthesis box: the ai-synthesis Worker's report, or where it is.
+    /// The Overall card: the runner's weighted average, verdict and top reasons (computed with the checkers, no model),
+    /// plus the optional Deeper look (Haiku) button.
+    func overallCard(_ r: AICheckRun) -> some View {
+        let busy = m.synthStarting || (!m.synthId.isEmpty && (store.snap.workers.first { $0.id == m.synthId }?.live ?? false))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Overall").font(.title3.weight(.semibold))
+                Spacer()
+                if r.overall != nil {
+                    Button("Deeper look (Haiku)") { m.startSynthesis(r) }.controlSize(.small)
+                        .disabled(busy || r.text != m.text)
+                        .help("Optional. A Haiku Worker reads the checker reasons, your text and context/writing/NOTES.md and says what to act on. Sends the text to Claude (about $0.01). Never runs on its own.")
+                }
+            }
+            Card {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let o = r.overall {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(pct(o.score)).font(.system(.title, design: .monospaced).weight(.bold))
+                            Text(o.verdict).font(.title3.weight(.semibold)).foregroundColor(verdictColor(o.level))
+                        }
+                        if o.reasons.isEmpty { Text("No specific patterns stood out.").foregroundColor(.secondary) }
+                        ForEach(Array(o.reasons.enumerated()), id: \.offset) { _, x in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("•").foregroundColor(.secondary)
+                                Text(x).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Text(o.note).font(.caption).foregroundColor(.secondary)
+                    } else {
+                        Text("No checker could score this text, so there's no Overall.").foregroundColor(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+    func verdictColor(_ level: String) -> Color { level == "strong" ? .red : level == "some" ? .orange : .green }
+
+    /// The Deeper look box: the ai-synthesis Worker's report, or where it is.
     var synthesisBox: some View {
         let w = store.snap.workers.first { $0.id == m.synthId }
-        let done = !m.synthId.isEmpty && (w.map { !$0.live } ?? true)
+        // a just-spawned Worker isn't in the feed yet: that's "starting", not "gone" (unless its report is already there)
+        let done = !m.synthId.isEmpty && (w.map { !$0.live } ?? (m.report(m.synthId) != nil))
         let rep = done ? m.report(m.synthId) : nil
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Synthesis").font(.title3.weight(.semibold))
+                Text("Deeper look").font(.title3.weight(.semibold))
                 Spacer()
                 if let w = w, w.cost > 0 { Text("\(w.id) · \(w.model) · \(money(w.cost))").font(.caption).foregroundColor(.secondary) }
             }
             Card {
                 VStack(alignment: .leading, spacing: 6) {
                     if !m.synthError.isEmpty { Text(m.synthError).font(.callout).foregroundColor(.orange) }
-                    else if let sk = m.synthSkipped {
-                        Text("Skipped: average under \(Int(AICheckModel.synthMinAverage))%, so there is little to act on. Click Run Synthesis Anyway to get one.").font(.callout).foregroundColor(.secondary)
-                        Button("Run Synthesis Anyway") { m.startSynthesis(sk, force: true) }.controlSize(.small)
-                    }
                     else if let rep = rep {
                         if !m.synthNote.isEmpty { Text(m.synthNote).font(.caption).foregroundColor(.secondary) }
                         MarkdownBlock(text: rep)
                     }
-                    else if done { Text("The Synthesis Worker \(m.synthId) stopped without writing a report (\(w?.status ?? "gone")).").foregroundColor(.secondary) }
+                    else if done { Text("The Deeper look Worker \(m.synthId) stopped without writing a report (\(w?.status ?? "gone")).").foregroundColor(.secondary) }
                     else {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text(m.synthStarting ? "Starting the Synthesis Worker…" : "\(m.synthId) is writing the Synthesis" + ((w?.activity ?? "").isEmpty ? "…" : " · " + (w?.activity ?? "")))
+                            Text(m.synthStarting ? "Starting the Deeper look Worker…" : "\(m.synthId) is writing the Deeper look" + ((w?.activity ?? "").isEmpty ? "…" : " · " + (w?.activity ?? "")))
                                 .foregroundColor(.secondary).lineLimit(1)
                         }
                     }
@@ -307,24 +368,20 @@ struct AICheckResults: View {
                 Text("Results").font(.title3.weight(.semibold))
                 if stale { Text("text changed since this run").font(.caption).foregroundColor(.secondary) }
                 Spacer()
-                Button("Copy") {
-                    var all: [String] = []
-                    if let a = r.average, let md = r.median { all = ["Average: \(pct(a))", "Median: \(pct(md))", ""] }
-                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString((all + lines).joined(separator: "\n"), forType: .string)
+                Button("Copy") {   // Overall, then each checker, then sentence length
+                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
                 }.controlSize(.small).disabled(lines.isEmpty)
             }
             Card {
                 VStack(alignment: .leading, spacing: 6) {
-                    if let a = r.average, let md = r.median {
-                        Text("Overall AI-ness").font(.caption.weight(.semibold)).foregroundColor(.secondary)
-                        Text("Average: \(pct(a))").font(.system(.title3, design: .monospaced).weight(.bold))
-                        Text("Median: \(pct(md))").font(.system(.title3, design: .monospaced).weight(.bold))
-                        Divider().padding(.vertical, 4)
-                    } else {
+                    if r.results.allSatisfy({ $0.score == nil }) {
                         Text("No checker could score this text.").foregroundColor(.secondary)
+                    } else {
+                        Text("Each checker (weight in the Overall)").font(.caption.weight(.semibold)).foregroundColor(.secondary)
                     }
                     ForEach(r.results.filter { $0.score != nil }) { x in
-                        Text("\(x.name): \(pct(x.score!))").font(.system(.body, design: .monospaced)).textSelection(.enabled).help(x.note)
+                        Text("\(x.name): \(pct(x.score!))" + (r.shares[x.name].map { "  (weight \(Int(($0 * 100).rounded()))%)" } ?? ""))
+                            .font(.system(.body, design: .monospaced)).textSelection(.enabled).help(x.note)
                     }
                     if let sl = r.lengths {
                         Divider().padding(.vertical, 4)
@@ -337,7 +394,7 @@ struct AICheckResults: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(left) { x in Text("Left out: \(x.name), \(x.note)").font(.caption).foregroundColor(.secondary) }
-            Text("Scores are each checker's own pattern-based estimate, not proof of who wrote the text.").font(.caption2).foregroundColor(.secondary)
+            Text("Scores are each checker's own pattern-based estimate, not proof of who wrote the text. The Overall below weights them by how reliable each is and how much of the text it could score.").font(.caption2).foregroundColor(.secondary)
         }
     }
 }

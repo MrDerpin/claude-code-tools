@@ -8,9 +8,8 @@ import PDFKit
 import CryptoKit
 import UserNotifications
 
-/// The top segmented control, left to right (tag values). Option+Left/Right steps through it in this order.
 // MARK: - Plugins (plugins/<id>/plugin.json; `conductor plugins --json`)
-// The Plugins menu (top right) opens each one in its own window, so the dashboard window never changes.
+// The Plugins page opens each one in its own window, so the dashboard window never changes.
 // A plugin whose app or data folder is missing is hidden. Plugins only read: nothing here writes a file.
 
 struct PluginInfo: Identifiable {
@@ -19,7 +18,11 @@ struct PluginInfo: Identifiable {
     let buckets, workerRoles: [String]           // work plugins: their context buckets and Workers
     let termSystem: String; let summer: Bool      // Studying: semester or quarter ("" until set up)
     let folder: String; let folderReady: Bool     // a plugin's own folder (Studying: ~/Desktop/Studying), 2026-12-18
+    let sourceURL: String                         // installed from a link (.source.json): it can be uninstalled, 2026-12-18
+    let uses: [(label: String, connected: Bool)]  // plugin.json "connectors" against the last check: "Google Drive ✓"
     init(_ j: J) {
+        sourceURL = j.s("source_url")
+        uses = (j["connector_uses"] as? [J] ?? []).map { ($0.s("label"), $0.s("status") == "connected") }
         buckets = j["buckets"] as? [String] ?? []; workerRoles = j["worker_roles"] as? [String] ?? []
         folder = j.s("folder"); folderReady = (j["folder_ready"] as? Bool) ?? false
         let t = j["terms"] as? J ?? [:]; termSystem = t.s("system"); summer = (t["summer"] as? Bool) ?? false
@@ -51,7 +54,9 @@ func openPlugin(_ p: PluginInfo) {
 /// it uses, its own folder, and any context buckets with Learn. Studying also picks semesters or quarters.
 struct WorkPluginView: View {
     @EnvironmentObject var store: Store
-    let plugin: PluginInfo
+    let opened: PluginInfo   // as it was when the window opened; `plugin` follows later changes (Add/Remove, terms set)
+    init(plugin: PluginInfo) { opened = plugin }
+    private var plugin: PluginInfo { store.plugins.first { $0.id == opened.id } ?? opened }
     @State private var ask = ""
     @State private var sent = ""
     @State private var system = "semester"
@@ -71,7 +76,7 @@ struct WorkPluginView: View {
                 Card {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Ask for something").font(.headline)
-                        TextField(plugin.id == "studying" ? "e.g. Make a study guide for my FINA 2201 midterm" : "What do you need?",
+                        TextField(plugin.id == "studying" ? "e.g. Make a study guide for my finance midterm" : "What do you need?",
                                   text: $ask, axis: .vertical)
                             .lineLimit(2...5).textFieldStyle(.roundedBorder)
                         HStack {
@@ -190,17 +195,32 @@ struct PluginsView: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(p.name).font(.headline).foregroundColor(p.available || !p.added ? .primary : .secondary)
                                         Text(p.about).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                                        if !p.uses.isEmpty {
+                                            Text("Uses: " + p.uses.map(\.label).joined(separator: ", ")).font(.caption)
+                                                .foregroundColor(p.uses.allSatisfy(\.connected) ? .secondary : .orange).lineLimit(2)
+                                        }
                                     }
                                     Spacer(minLength: 8)
                                     if p.installed && !p.added {
                                         Button("Add") { change(["plugins", "add", p.id]) }.disabled(busy)
+                                        if !p.sourceURL.isEmpty {
+                                            Menu { uninstallItem(p) } label: { Image(systemName: "ellipsis") }
+                                                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More").disabled(busy)
+                                                .accessibilityLabel("More actions for \(p.name)")
+                                        }
                                     } else if p.available {
                                         Button("Open") { dismiss(); DispatchQueue.main.async { openPlugin(p) } }
-                                        Menu { Button("Remove") { change(["plugins", "remove", p.id]) } } label: { Image(systemName: "ellipsis") }
+                                        Menu { Button("Remove") { change(["plugins", "remove", p.id]) }; uninstallItem(p) } label: { Image(systemName: "ellipsis") }
                                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More").disabled(busy)
+                                            .accessibilityLabel("More actions for \(p.name)")
                                     } else {
                                         Text(p.why.isEmpty ? "Not installed" : p.why).font(.caption).foregroundColor(.secondary)
                                             .multilineTextAlignment(.trailing).frame(maxWidth: 150, alignment: .trailing)
+                                        if p.added {   // added but can't open (its app is missing): it can still be taken off the list
+                                            Menu { Button("Remove") { change(["plugins", "remove", p.id]) }; uninstallItem(p) } label: { Image(systemName: "ellipsis") }
+                                                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More").disabled(busy)
+                                                .accessibilityLabel("More actions for \(p.name)")
+                                        }
                                     }
                                 }
                                 .padding(.vertical, 3)
@@ -210,25 +230,43 @@ struct PluginsView: View {
                 }
             }
             .formStyle(.grouped)
+            HStack {   // 2026-12-18: install from a GitHub link; the user's MCP connectors (PluginInstall.swift)
+                Button("Add from Link…") { linkSheet = true }.disabled(busy)
+                Button("Connectors…") { connectorSheet = true }
+                Spacer()
+            }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 6)
             HStack {
                 Text(note.isEmpty ? "Adding a plugin puts its folder in the Context folder on your Desktop. Removing one keeps your files. To build a new one, ask \(store.snap.devName)." : note)
                     .font(.caption).foregroundColor(.secondary)
                 Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }.padding([.horizontal, .bottom], 16)
         }
+        .sheet(isPresented: $linkSheet) {
+            PluginInstallView(finished: { text in
+                note = text
+                store.reloadPlugins { store.refresh() }
+            })
+        }
+        .sheet(isPresented: $connectorSheet) { ConnectorsView().environmentObject(store) }
         .frame(width: 560, height: 600)
-        .onAppear { DispatchQueue.global().async { let ps = loadPlugins(); DispatchQueue.main.async { store.plugins = ps } } }
+        .onAppear { store.reloadPlugins() }
     }
 
     @State private var busy = false
     @State private var note = ""
-    /// Runs `conductor plugins add|remove <id>` off the main thread, shows its one-line answer, then reloads the list.
+    @State private var linkSheet = false
+    @State private var connectorSheet = false
+    /// "Uninstall…" for a plugin installed from a link: asks, then `conductor plugins uninstall <id>` (folder to the Trash).
+    @ViewBuilder private func uninstallItem(_ p: PluginInfo) -> some View {
+        if !p.sourceURL.isEmpty { Button("Uninstall…") { if confirmUninstall(p) { change(["plugins", "uninstall", p.id]) } } }
+    }
+    /// Runs `conductor plugins add|remove|uninstall <id>` off the main thread (Store.changePlugins, which drops any
+    /// older list still loading), shows its one-line answer once the new list is in.
     private func change(_ args: [String]) {
         busy = true
-        DispatchQueue.global().async {
-            let r = runCLIResult(args); let ps = loadPlugins()
+        store.changePlugins(args) { r in
             let text = (String(data: r.out, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            DispatchQueue.main.async { store.plugins = ps; busy = false; note = text.isEmpty ? r.err : text; store.refresh() }
+            busy = false; note = text.isEmpty ? r.err : text
         }
     }
 }
@@ -236,7 +274,7 @@ struct PluginsView: View {
 /// One window per window plugin (AI Check, Recruiting), made on first open and kept, so its state survives closing it.
 final class PluginWindows: NSObject, NSWindowDelegate {
     static let shared = PluginWindows()
-    var store: Store?   // set at launch; AI Check needs it for spawning the Synthesis Worker
+    var store: Store?   // set at launch; AI Check needs it for its Deeper look Worker
     private var windows: [String: NSWindow] = [:]
     private let titles = ["ai-check": "AI Check", "recruiting": "Recruiting"]
     func show(_ view: String) {
@@ -260,7 +298,6 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
-    // Recruiting re-reads its files when its window comes back to the front (the view itself stays static).
     func showWork(_ p: PluginInfo) {
         let key = "work-" + p.id
         let w = windows[key] ?? {
@@ -279,6 +316,7 @@ final class PluginWindows: NSObject, NSWindowDelegate {
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+    // Recruiting re-reads its files when its window comes back to the front (the view itself stays static).
     func windowDidBecomeKey(_ n: Notification) {
         guard (n.object as? NSWindow) === windows["recruiting"] else { return }
         if let t = RecruitingModel.shared.loadedAt, Date().timeIntervalSince(t) > 20 { RecruitingModel.shared.reload() }

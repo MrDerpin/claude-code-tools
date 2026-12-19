@@ -66,7 +66,7 @@ struct HistoryView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").foregroundColor(.secondary)
                         TextField("Search owner, prompt or outcome", text: $query).textFieldStyle(.plain)
-                        if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless).foregroundColor(.secondary) }
+                        if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Clear search").buttonStyle(.borderless).foregroundColor(.secondary) }
                     }
                     .padding(.horizontal, 8).padding(.vertical, 5)
                     .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .textBackgroundColor)))

@@ -3,9 +3,9 @@ and its Workers, built from durable files only. Also tidy() (one readable line f
 overlap check (is someone already doing this?)."""
 import json, os, re, time
 
-from .config import STATE, model_label
+from .config import STATE, lines, model_label
 from .registry import is_main, live_main, session_name, workers
-from .store import alive, d, read_json, write_json
+from .store import alive, clock, d, read_json, write_json
 
 
 def current_task(sid):
@@ -48,7 +48,7 @@ def history_rows(limit=300):
     events, legacy = {}, []
     links = read_json(os.path.join(d(), "history_links.json"), {}) or {}
     try:
-        for l in open(os.path.join(d(), "task_events.jsonl")):
+        for l in lines(os.path.join(d(), "task_events.jsonl")):
             try: e = json.loads(l)
             except Exception: continue
             events.setdefault(e["task"], []).append(e)
@@ -56,7 +56,7 @@ def history_rows(limit=300):
     events_live = set(events)
     ws = {}
     try:
-        for l in open(os.path.join(d(), "history.jsonl")):
+        for l in lines(os.path.join(d(), "history.jsonl")):
             try: h = json.loads(l)
             except Exception: continue
             if "parent" in h: ws[(h["id"], h.get("t"))] = h
@@ -65,7 +65,7 @@ def history_rows(limit=300):
     except OSError: pass
     done_summary, old_feed = {}, []
     try:
-        for l in open(os.path.join(d(), "activity.jsonl")):
+        for l in lines(os.path.join(d(), "activity.jsonl")):
             if not any(k in l for k in ('"done"', '"judge"', '"tell"', '"ask"')): continue
             try: e = json.loads(l)
             except Exception: continue
@@ -99,7 +99,7 @@ def history_rows(limit=300):
         return (read_json(os.path.join(d("outcomes"), tid + ".json"), {}) or {}).get("text", "")
     busy = set()   # tasks the working main agent's current turn is on
     for fn in os.listdir(d("sessions")):
-        ss = read_json(os.path.join(d("sessions"), fn)) or {}
+        ss = read_json(os.path.join(d("sessions"), fn), {})
         if is_main(ss) and ss.get("status") in ("working", "waiting") and alive(ss.get("pid")):
             busy.update((read_json(os.path.join(d("current"), ss["id"] + ".json"), {}) or {}).get("turn", []))
     rows = []
@@ -189,7 +189,7 @@ def overlap_report(task, files=(), hours=1.0):
         m, common, fh = hit(text)
         if not m or _words(task) == _words(r.get("prompt_full") or r.get("prompt") or "") and not common: continue
         reps = [os.path.join(STATE, "results", w["id"] + ".md") for w in r.get("workers") or [] if os.path.exists(os.path.join(STATE, "results", w["id"] + ".md"))]
-        out.append(f"- {r['id']} by {r.get('owner')} at {time.strftime('%-I:%M %p', time.localtime(r['created']))}: {tidy(r.get('prompt') or '', 110)}"
+        out.append(f"- {r['id']} by {r.get('owner')} at {clock(r['created'])}: {tidy(r.get('prompt') or '', 110)}"
                    f" → {tidy(r.get('outcome') or 'no outcome yet', 150)}" + (f" Reports: {', '.join(reps)}" if reps else "")
                    + f" ({'same file' if fh else 'shares: ' + ', '.join(common)})")
         n += 1
@@ -206,11 +206,11 @@ def history_backfill():
     lp = os.path.join(d(), "history_links.json"); links = read_json(lp, {}) or {}
     added = outs = 0
     for fn in os.listdir(d("sessions")):
-        s = read_json(os.path.join(d("sessions"), fn)) or {}
+        s = read_json(os.path.join(d("sessions"), fn), {})
         tp = s.get("transcript")
         if not is_main(s) or not tp or not os.path.exists(tp): continue
         turns, cur = [], None
-        for line in open(tp, encoding="utf-8", errors="replace"):
+        for line in lines(tp, encoding="utf-8", errors="replace"):
             try: e = json.loads(line)
             except Exception: continue
             m = e.get("message") or {}

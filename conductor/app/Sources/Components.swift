@@ -30,18 +30,15 @@ struct Card<Content: View>: View {
 struct StatusPill: View {
     let status: String
     var onTap: (() -> Void)? = nil   // set for sessions in a Terminal: "Needs you" becomes a button that opens it
-    var tapIdle = false              // "Idle" is a button too
-    var tapWorking = false           // "Working" focuses that session's Terminal
     var tapAll = false               // (t47) every status focuses its Terminal, like clicking the name
-    init(status: String, tapIdle: Bool = false, tapWorking: Bool = false, tapAll: Bool = false, onTap: (() -> Void)? = nil) {
-        self.status = status; self.tapIdle = tapIdle; self.tapWorking = tapWorking; self.tapAll = tapAll; self.onTap = onTap
+    init(status: String, tapAll: Bool = false, onTap: (() -> Void)? = nil) {
+        self.status = status; self.tapAll = tapAll; self.onTap = onTap
     }
     var body: some View {
-        if tapAll || status == "waiting" || status == "needs_you" || (tapIdle && status == "idle")
-            || (tapWorking && status == "working"), let tap = onTap {
+        if tapAll || status == "waiting" || status == "needs_you", let tap = onTap {
             Button(action: tap) { pill }.buttonStyle(.plain)
                 .help("Open its Terminal")
-                .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+                .handCursor()
         } else { pill }
     }
     @ViewBuilder private var pill: some View {
@@ -73,6 +70,21 @@ func modelTag(_ label: String) -> String {
 func money(_ v: Double) -> String { v >= 100 ? String(format: "$%.0f", v) : v >= 1 ? String(format: "$%.2f", v) : String(format: "$%.3f", v) }
 func tokens(_ n: Int) -> String { n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1e6) : n >= 1000 ? "\(n / 1000)K" : "\(n)" }
 
+/// The pointing-hand cursor while the mouse is over a view. Pops it again when the view goes away while hovered (a row
+/// re-rendering, a tab switch), which a bare push/pop in onHover misses and leaves the hand stuck.
+struct HandCursor: ViewModifier {
+    @State private var pushed = false
+    func body(content: Content) -> some View {
+        content
+            .onHover { inside in
+                if inside && !pushed { NSCursor.pointingHand.push(); pushed = true }
+                else if !inside && pushed { NSCursor.pop(); pushed = false }
+            }
+            .onDisappear { if pushed { NSCursor.pop(); pushed = false } }
+    }
+}
+extension View { func handCursor() -> some View { modifier(HandCursor()) } }
+
 func openExamples(_ path: String) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
 
 /// The model dropdown on Bob's and Steve's rows (2026-12-18: people have different Claude plans). Shows the live model
@@ -89,7 +101,7 @@ struct ModelMenu: View {
         Menu {
             Section("Model for the next time \(name) opens") {
                 ForEach(st.modelChoices, id: \.id) { m in
-                    Button { store.act(["settings", "set", "model." + which, m.id]) } label: {
+                    Button { store.actShowingRefusal(["settings", "set", "model." + which, m.id]) } label: {
                         let text = m.usable ? m.label : m.label + " (not on your plan)"
                         if m.id == current { Label(text, systemImage: "checkmark") } else { Text(text) }
                     }.disabled(!m.usable)

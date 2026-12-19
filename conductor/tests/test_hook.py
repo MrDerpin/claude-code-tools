@@ -54,6 +54,28 @@ class HookBasics(ConductorTest):
         self.hook("Notification", "s1", message="Claude is waiting for your input")
         self.assertEqual(self.read("sessions", "s1")["status"], "idle")
 
+    def test_waiting_clears_once_the_approved_tool_runs(self):
+        # 2026-12-18: "Needs you" stayed on a row after the user answered the permission prompt, until the next tool
+        # call or the end of the turn. The tool finishing (or failing, or being denied) means he has answered.
+        for ev in ("PostToolUse", "PostToolUseFailure"):
+            self.start_session("s-" + ev)
+            self.hook("PreToolUse", "s-" + ev, tool_name="Bash", tool_input={"command": "make test"})
+            self.hook("Notification", "s-" + ev, message="Claude needs your permission to use Bash")
+            self.assertEqual(self.read("sessions", "s-" + ev)["status"], "waiting")
+            self.hook(ev, "s-" + ev, tool_name="Bash", tool_input={"command": "make test"})
+            s = self.read("sessions", "s-" + ev)
+            self.assertEqual(s["status"], "working", ev)
+            self.assertFalse(s["activity"].startswith("Needs you"), ev)
+
+    def test_tool_finishing_leaves_a_working_session_alone(self):
+        self.start_session("s1")
+        self.hook("PreToolUse", "s1", tool_name="Read", tool_input={"file_path": "/x/report.md"})
+        before = self.read("sessions", "s1")
+        self.hook("PostToolUse", "s1", tool_name="Read", tool_input={"file_path": "/x/report.md"})
+        after = self.read("sessions", "s1")
+        self.assertEqual((after["status"], after["activity"]), ("working", "Reading report.md"))
+        self.assertEqual(after.get("last_seen"), before.get("last_seen"))   # no write at all: this fires on every tool
+
 
 class LockLadder(ConductorTest):
     def edit(self, sid, path):
@@ -156,45 +178,84 @@ class Notices(ConductorTest):
         self.assertIsNone(out)
 
 
-class FinalReportNudge(ConductorTest):
-    """The hook asks the main agent once per turn for a final report. 2026-12-18: 46 of 624 outcomes were Bob spending an
-    Opus turn to say "no final report yet" during tutoring, and History saved that line instead of his real answer."""
+class FinalReportHook(ConductorTest):
+    """2026-12-18: the hook no longer blocks Bob for a final report (each nudge cost a main-agent turn, and 46 of 624
+    outcomes were him saying "no final report yet" in tutoring). His reply is the outcome, and after a work turn a cheap
+    summarizer is started in the background (tests/test_final_report.py covers what it writes)."""
+    REPLY = "Edited the guide: fixed the three broken links and the stale date. Nothing else is open."
+
     def setUp(self):
         super().setUp()
+        self.env["FAKE_CLAUDE_OUTPUT"] = json.dumps({"result": "Final report. Done: guide links and date fixed. Open: none. Needs the user: none."})
         self.start_session("s-main", role="main")
 
-    def turn(self, *tools, reply="Here's the answer."):
+    def turn(self, *tools, reply=REPLY, **stop):
         self.hook("UserPromptSubmit", "s-main", prompt="check my Ch 4 answers")
         for t in tools:
             self.hook("PreToolUse", "s-main", tool_name=t, tool_input={"file_path": "/tmp/x", "command": "ls"})
-        out, _ = self.hook("Stop", "s-main", last_assistant_message=reply)
+        out, _ = self.hook("Stop", "s-main", last_assistant_message=reply, **stop)
         return out
 
     def outcome(self):
         tasks = self.read_dir("tasks")
         return self.read("outcomes", tasks[-1]["id"]) if tasks else None
 
-    def test_a_turn_that_did_work_is_asked_for_a_final_report_once(self):
-        out = self.turn("Edit")
-        self.assertEqual(out["decision"], "block")
-        self.assertIn("Final report", out["reason"])
-        out2, _ = self.hook("Stop", "s-main", stop_hook_active=True, last_assistant_message="still going")
-        self.assertIsNone(out2)
+    def jobs(self):
+        return self.read_dir("final_reports")
 
-    def test_a_turn_that_only_read_files_is_not_nudged(self):
+    def wait_done(self):
+        return self.wait_for(lambda: all(j.get("status") != "running" for j in self.jobs()) and self.jobs())
+
+    def test_a_work_turn_is_not_blocked_and_starts_one_summary(self):
+        self.assertIsNone(self.turn("Edit"))
+        self.assertEqual(len(self.jobs()), 1)
+        self.assertTrue(self.wait_done())
+        self.hook("Stop", "s-main", stop_hook_active=True, last_assistant_message=self.REPLY + " Again.")   # same turn
+        self.assertEqual(len(self.jobs()), 1)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_turn_that_only_read_files_gets_no_summary(self):
         self.assertIsNone(self.turn("Read", "Grep", "Glob", "Skill"))
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("broken links", self.outcome()["text"])
 
-    def test_a_turn_ending_on_a_question_to_the_user_is_not_nudged(self):
-        self.assertIsNone(self.turn("Edit", reply="Part 1 is right. What do you get for part 2?"))
+    def test_a_turn_ending_on_a_question_to_the_user_gets_no_summary(self):
+        self.assertIsNone(self.turn("Edit", reply="Part 1 is right, and part 2 needs the overhead rate. What do you get for part 2?"))
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("What do you get", self.outcome()["text"])
 
-    def test_the_real_answer_is_the_outcome_not_the_reply_to_the_nudge(self):
-        self.turn("Bash", reply="Here's how to do parts 2 and 3: allocate on machine hours.")
-        self.hook("Stop", "s-main", stop_hook_active=True,
-                  last_assistant_message="I'm waiting for the user's answers, so I'm not sending a final report.")
-        self.assertIn("allocate on machine hours", self.outcome()["text"])
+    def test_a_short_reply_gets_no_summary(self):
+        self.assertIsNone(self.turn("Bash", reply="Done."))
+        self.assertEqual(self.jobs(), [])
 
-    def test_a_final_report_after_the_nudge_still_becomes_the_outcome(self):
-        self.turn("Edit", reply="Edited the guide.")
-        self.hook("Stop", "s-main", stop_hook_active=True,
-                  last_assistant_message="Final report. Done: guide edited. Open: none. Needs the user: none.")
-        self.assertIn("Final report", self.outcome()["text"])
+    def test_bobs_own_final_report_is_kept(self):
+        self.hook("UserPromptSubmit", "s-main", prompt="fix the guide")
+        self.hook("PreToolUse", "s-main", tool_name="Edit", tool_input={"file_path": "/tmp/x"})
+        self.cli("say", "Final report. Done: guide fixed. Open: none. Needs the user: none.", env=self.as_session("s-main"))
+        self.assertIsNone(self.hook("Stop", "s-main", last_assistant_message=self.REPLY)[0])
+        self.assertEqual(self.jobs(), [])
+        self.assertIn("guide fixed", self.read("say", "s-main")["say"])
+        self.assertIn("broken links", self.outcome()["text"])
+
+    def test_a_notice_still_blocks_and_the_summary_comes_on_the_next_stop(self):
+        self.hook("UserPromptSubmit", "s-main", prompt="fix the guide")
+        self.hook("PreToolUse", "s-main", tool_name="Edit", tool_input={"file_path": "/tmp/x"})
+        self.make_worker("w3", parent="s-main", status="needs_you", question="Which tab?", ask_notified=False)
+        out, _ = self.hook("Stop", "s-main", last_assistant_message=self.REPLY)
+        self.assertEqual(out["decision"], "block")
+        self.assertEqual(self.jobs(), [])
+        self.assertIsNone(self.hook("Stop", "s-main", stop_hook_active=True, last_assistant_message=self.REPLY)[0])
+        self.assertEqual(len(self.jobs()), 1)
+        self.wait_done()
+
+    def test_workers_and_steve_get_no_summary(self):
+        self.start_session("s-dev", role="dev")
+        self.hook("UserPromptSubmit", "s-dev", prompt="fix the hook")
+        self.hook("PreToolUse", "s-dev", tool_name="Edit", tool_input={"file_path": "/tmp/y"})
+        self.assertIsNone(self.hook("Stop", "s-dev", last_assistant_message=self.REPLY)[0])
+        self.assertEqual(self.jobs(), [])
+
+    def test_conductors_own_model_calls_are_not_sessions(self):
+        self.hook("SessionStart", "s-quiet", env={"CONDUCTOR_QUIET": "1"})
+        self.hook("UserPromptSubmit", "s-quiet", env={"CONDUCTOR_QUIET": "1"}, prompt="summarize")
+        self.assertIsNone(self.read("sessions", "s-quiet"))

@@ -17,7 +17,7 @@ About 60 tests, around 10 seconds. Every one must pass before and after any chan
 - `test_cli.py`: the dashboard's `json` feed (every key the app reads), say, notes, locks, settings, playbooks, plugins, context buckets, Steve, History and Usage feeds.
 
 ## What's not here (on purpose)
-Stage 3 (2026-12-18) added `MainAgent` in `test_cli.py`: drops go to the open main agent or open them with the task, `start`/`claim`/`live` handle one main agent, and the Orchestrator's commands are gone. The Swift app has its own render flags (see the dashboard guide), not tests here.
+Stage 3 (2026-12-18) added `MainAgent` in `test_cli.py`: drops go to the open main agent or open him with the task, `start`/`claim`/`live` handle one main agent, and the Orchestrator's commands are gone. The Swift app has its own render flags (see the dashboard guide), not tests here.
 
 ## Writing a new test
 Subclass `ConductorTest`. Use `self.cli(...)` / `self.cli_json(...)` to run a command, `self.hook(event, session_id, ...)` to fire the hook, `self.start_session(...)` and `self.make_worker(...)` to set up state, and `self.calls("claude")` to see what would have been launched.

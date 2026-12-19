@@ -32,6 +32,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// macOS refuses Notification Center banners for ad-hoc-signed apps ("Notifications are not allowed for this
     /// application"). Then the same message shows as a small banner the app draws itself (top right, no sound).
     private var systemAllowed = false
+    /// The user may turn notifications on or off in System Settings while the app runs: check again when it's opened.
+    func recheckPermission() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        UNUserNotificationCenter.current().getNotificationSettings { st in DispatchQueue.main.async { self.systemAllowed = st.authorizationStatus == .authorized } }
+    }
 
     private func post(_ id: String, _ title: String, _ body: String, kind: String, arg: String = "") {
         guard Bundle.main.bundleIdentifier != nil else { return }
@@ -88,6 +93,34 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             }
             UserDefaults.standard.set(Array(done.suffix(200)), forKey: key)
         }
+        if on && (n["weekly_recap"] ?? true) { checkWeeklyRecap() }
+    }
+
+    // Weekly recap (2026-12-18): Friday after 5 pm local time (or later that weekend, still the same ISO week), once per
+    // ISO week, and only if anything ran. Says what `conductor recap` says; tapping it opens the Usage tab.
+    private let recapKey = "weeklyRecapWeek"        // the last ISO week a recap was shown, e.g. "2026-W51"
+    private var recapCheckedAt = Date.distantPast   // a week with nothing run yet is looked at again an hour later
+    private var recapRunning = false
+
+    private func checkWeeklyRecap() {
+        let now = Date(), cal = Calendar.current
+        let wd = cal.component(.weekday, from: now), hr = cal.component(.hour, from: now)   // 1 Sunday ... 6 Friday, 7 Saturday
+        guard (wd == 6 && hr >= 17) || wd == 7 || wd == 1 else { return }
+        var iso = Calendar(identifier: .iso8601); iso.timeZone = .current
+        let c = iso.dateComponents([.yearForWeekOfYear, .weekOfYear], from: now)
+        let week = String(format: "%d-W%02d", c.yearForWeekOfYear ?? 0, c.weekOfYear ?? 0)
+        guard UserDefaults.standard.string(forKey: recapKey) != week, !recapRunning, now.timeIntervalSince(recapCheckedAt) > 3600 else { return }
+        recapRunning = true; recapCheckedAt = now
+        DispatchQueue.global(qos: .utility).async {
+            let j = (try? JSONSerialization.jsonObject(with: runCLI(["recap", "--json"]))) as? J
+            DispatchQueue.main.async {
+                self.recapRunning = false
+                guard let j = j, j.b("active") else { return }
+                UserDefaults.standard.set(week, forKey: self.recapKey)
+                let lines = (j["lines"] as? [String]) ?? [j.s("text")]
+                self.post("recap-" + week, j.s("title").isEmpty ? "Your week" : j.s("title"), lines.joined(separator: "\n"), kind: "usage")
+            }
+        }
     }
 
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler h: @escaping (UNNotificationPresentationOptions) -> Void) { h([.banner]) }
@@ -101,7 +134,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func handle(_ kind: String, _ arg: String) {
         switch kind {
-        case "report": NSWorkspace.shared.open(URL(fileURLWithPath: "\(toolFolder)/state/results/\(arg).md"))
+        case "report":   // a Worker that failed has no report: show it instead
+            let path = "\(toolFolder)/state/results/\(arg).md"
+            if FileManager.default.fileExists(atPath: path) { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } else { store.act(["focus", arg]) }
         case "focus": store.act(["focus", arg])
         case "usage": openUsage()
         default: break
@@ -114,6 +149,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 final class Banners {
     static let shared = Banners()
     private var panels: [(id: String, panel: NSPanel)] = []
+    private var serial = 0   // each banner's own number, so an old timer never closes the banner that replaced it
 
     func show(id: String, title: String, body: String, action: @escaping () -> Void) {
         close(id)
@@ -124,7 +160,11 @@ final class Banners {
         p.contentView = NSHostingView(rootView: view)
         panels.append((id, p)); if panels.count > 3 { panels.first.map { $0.panel.orderOut(nil) }; panels.removeFirst() }
         layout(); p.orderFrontRegardless()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.close(id) }
+        serial += 1; let mine = serial; p.identifier = NSUserInterfaceItemIdentifier("banner-\(mine)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self = self, let cur = self.panels.first(where: { $0.id == id }), cur.panel.identifier?.rawValue == "banner-\(mine)" else { return }
+            self.close(id)
+        }
     }
 
     var debugDescription: String { panels.map { "\($0.id) visible=\($0.panel.isVisible) frame=\(NSStringFromRect($0.panel.frame)) screen=\(NSStringFromRect(NSScreen.main?.visibleFrame ?? .zero))" }.joined(separator: "; ") }
@@ -155,7 +195,7 @@ struct BannerView: View {
                 Text(bodyText).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
-            Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+            Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.accessibilityLabel("Dismiss")
                 .buttonStyle(.plain).foregroundColor(.secondary)
         }
         .padding(12).frame(width: 340, height: 72, alignment: .topLeading)

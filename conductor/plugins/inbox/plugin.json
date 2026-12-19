@@ -1,0 +1,32 @@
+{
+  "opens": "window",
+  "view": "work",
+  "name": "Inbox",
+  "icon": "envelope",
+  "section": "professional",
+  "order": 6,
+  "buckets": [
+    "inbox"
+  ],
+  "workers": [
+    "email-drafter"
+  ],
+  "learn": false,
+  "connectors": [
+    {
+      "name": "Gmail",
+      "tools": [],
+      "deny": [
+        "*"
+      ]
+    }
+  ],
+  "permissions": [
+    "Reads only the emails and notes the task gives it (it can't open your Gmail itself)",
+    "Never sends, deletes, moves or labels anything"
+  ],
+  "about": "Drafts replies and new emails in your voice, using your Writing context and a short Inbox note on the people you write to and how you sign off. Drafts only: you read, edit and send them yourself.",
+  "suggests": [
+    "writing"
+  ]
+}

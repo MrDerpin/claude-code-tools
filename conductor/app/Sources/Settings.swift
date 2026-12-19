@@ -30,6 +30,10 @@ struct SettingsView: View {
     @State private var dev = ""
     @State private var error = ""
     @State private var debounce = Debouncer()
+    @State private var userName = ""      // what agents call you (2026-12-18)
+    @State private var pronouns = ""
+    @State private var userNote = ""
+    @State private var userError = ""
 
     private func notif(_ key: String, _ title: String) -> some View {
         Toggle(title, isOn: Binding(
@@ -50,7 +54,8 @@ struct SettingsView: View {
     private func modelPicker(_ which: String, _ title: String, _ current: String) -> some View {
         Picker(title, selection: Binding(
             get: { modelOverride[which] ?? current },
-            set: { modelOverride[which] = $0; store.act(["settings", "set", "model." + which, $0]) })) {
+            set: { modelOverride[which] = $0
+                   store.actShowingRefusal(["settings", "set", "model." + which, $0]) { modelOverride[which] = nil } })) {
             ForEach(store.snap.settings.modelChoices, id: \.id) { m in Text(m.usable ? m.label : m.label + " (not on your plan)").tag(m.id) }
             if !current.isEmpty && !store.snap.settings.modelChoices.contains(where: { $0.id == current }) { Text(current).tag(current) }
         }
@@ -60,12 +65,29 @@ struct SettingsView: View {
         let st = store.snap.settings
         VStack(spacing: 0) {
             Form {
+                Section("You") {
+                    TextField("Your name", text: $userName)
+                    TextField("Pronouns", text: $pronouns, prompt: Text("optional, like she/her"))
+                    HStack {
+                        Text(userNote.isEmpty ? "\(st.mainName), \(st.devName) and Workers call you this from their next start." : userNote)
+                            .font(.caption).foregroundColor(.secondary)
+                        Spacer()
+                        Button("Save") { saveUser() }
+                    }
+                    if !userError.isEmpty { Text(userError).font(.caption).foregroundColor(.red) }
+                    HStack {
+                        Text("Login, name, plugins and a few questions about you.").font(.caption).foregroundColor(.secondary)
+                        Spacer()
+                        Button("Run setup again") { store.sheet = .welcome }
+                    }
+                }
                 Section("Notifications") {
                     notif("enabled", "Show notifications")
                     Group {
                         notif("finished", "Finished jobs")
                         notif("needs_you", "Needs you")
                         notif("usage", "Monthly usage")
+                        notif("weekly_recap", "Weekly recap (Fridays after 5 pm)")
                     }
                     .padding(.leading, 16)
                     .disabled(!(notifOverride["enabled"] ?? st.notif["enabled"] ?? true))
@@ -111,7 +133,23 @@ struct SettingsView: View {
             HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }.padding([.horizontal, .bottom], 16)
         }
         .frame(width: 460, height: 640)
-        .onAppear { mainName = store.snap.settings.mainName; dev = store.snap.settings.devName }
+        .onAppear {
+            mainName = store.snap.settings.mainName; dev = store.snap.settings.devName
+            userName = store.snap.settings.userName; pronouns = store.snap.settings.userPronouns
+        }
+    }
+
+    private func saveUser() {
+        userError = ""; userNote = ""
+        let n = userName.trimmingCharacters(in: .whitespaces), p = pronouns.trimmingCharacters(in: .whitespaces)
+        DispatchQueue.global().async {
+            var r = runCLIResult(["settings", "set", "user_name", n])
+            if r.ok { r = runCLIResult(["settings", "set", "user_pronouns", p]) }
+            DispatchQueue.main.async {
+                if r.ok { userNote = "Saved." } else { userError = r.err.isEmpty ? "That wasn't accepted." : r.err }
+                store.refresh()
+            }
+        }
     }
 
     private func saveNames() {
@@ -119,8 +157,10 @@ struct SettingsView: View {
         let m = mainName.trimmingCharacters(in: .whitespaces)
         let dv = dev.trimmingCharacters(in: .whitespaces)
         DispatchQueue.global().async {
+            // swapping the two names: whichever order is refused first works the other way round
             var r = runCLIResult(["settings", "set", "main_name", m])
             if r.ok { r = runCLIResult(["settings", "set", "dev_name", dv]) }
+            else if runCLIResult(["settings", "set", "dev_name", dv]).ok { r = runCLIResult(["settings", "set", "main_name", m]) }
             DispatchQueue.main.async { error = r.ok ? "" : (r.err.isEmpty ? "That wasn't accepted." : r.err); store.refresh() }
         }
     }
@@ -131,10 +171,11 @@ struct QuickStartView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     let first: Bool
-    private let lines: [String] = {
+    @State private var lines: [String] = QuickStartView.load()   // read once per sheet, not on every redraw
+    private static func load() -> [String] {
         guard let t = try? String(contentsOfFile: toolFolder + "/QUICKSTART.md", encoding: .utf8) else { return [] }
         return t.components(separatedBy: "\n")
-    }()
+    }
 
     private func md(_ s: String) -> Text {
         Text((try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s))
@@ -153,18 +194,18 @@ struct QuickStartView: View {
         VStack(alignment: .leading, spacing: 12) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    if lines.isEmpty { Text("Quick Start isn't available (QUICKSTART.md is missing from the tool folder (~/Conductor)).").foregroundColor(.secondary) }
+                    if lines.isEmpty { Text("Quick Start isn't available (QUICKSTART.md is missing from the tool folder, \(toolFolder)).").foregroundColor(.secondary) }
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, l in line(l) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if first {
-                Text("Workers match your style best when they've seen your work: drop examples into the Context folder, then choose “Learn From My Examples” from the menu bar.")
+                Text("Workers match your style best when they've seen your work: drop a few samples of your own work into a folder in the Context folder (Writing, Modeling, PowerPoint), then click Learn on the Context tab.")
                     .font(.caption).foregroundColor(.secondary)
             }
             HStack {
                 Spacer()
-                if first { Button("Open Context Folder") { openExamples(toolFolder + "/context"); dismiss() } }
+                if first { Button("Open Context Folder") { openExamples(store.snap.examplesPath); dismiss() } }
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }

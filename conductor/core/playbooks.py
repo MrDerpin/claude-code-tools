@@ -3,12 +3,12 @@ Shared ones live in playbooks/; a plugin brings its own in plugins/<id>/playbook
 playbooks/DIRECTORY.md."""
 import os, re
 
-from .config import PLAYBOOKS, cfg
+from .config import PLAYBOOKS, cfg, read_text
 from .ports import playbook_dirs
 
 
 def parse_front(path):
-    try: text = open(path).read()
+    try: text = read_text(path)
     except Exception: return None
     m = re.match(r"---\n(.*?)\n---\n", text, re.S)
     if not m: return None
@@ -26,7 +26,7 @@ def playbooks():
     for plugin, root in [("", PLAYBOOKS)] + playbook_dirs():
         for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
             p = os.path.join(root, name, "PLAYBOOK.md")
-            if name in seen or name.startswith(("_", ".")) or name == "personal" or not os.path.isfile(p): continue
+            if name in seen or name.startswith(("_", ".")) or not os.path.isfile(p): continue
             meta = parse_front(p) or {}
             meta.update({"id": name, "path": p, "plugin": plugin, "default_color": meta.get("color", "")})
             if rc.get(name): meta["color"] = rc[name]

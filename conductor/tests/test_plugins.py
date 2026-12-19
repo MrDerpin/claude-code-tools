@@ -1,7 +1,7 @@
 """Plugin ports (stage 4): a plugin folder brings its own playbooks, context template, tools and skills; core reads
 them from there and never imports a plugin. Deleting any plugin folder must never break the app."""
-import json, os, shutil
-from helpers import ConductorTest
+import json, os, shutil, subprocess, sys
+from helpers import CLI, REPO, ConductorTest, read_file
 
 
 class PluginTest(ConductorTest):
@@ -111,7 +111,8 @@ class ContextPort(PluginTest):
 
     def test_real_buckets_come_from_their_plugins(self):
         st = {e["kind"]: e for e in self.cli_json("examples", "--json")}
-        self.assertEqual(list(st), ["you", "modeling", "writing", "equity-research", "powerpoint"])
+        self.assertEqual(list(st), ["you", "modeling", "writing", "equity-research", "powerpoint",
+                                   "coding", "inbox"])   # the packs count as added on a config without plugins_added
         for k in st: self.assertFalse(st[k]["custom"], k)
         self.assertEqual(st["modeling"]["title"], "Modeling")
         self.assertTrue(st["modeling"]["learn"])
@@ -136,9 +137,9 @@ class AddedPlugins(PluginTest):
         self.fresh()
         out = self.cli("plugins", "add", "writing").stdout
         self.assertIn("Added Writing", out); self.assertIn("writing", out)
-        readme = open(os.path.join(self.home, "context", "writing", "README.md")).read()
-        self.assertEqual(readme, open(os.path.join(self.home, "plugins", "writing", "context-template", "writing", "README.md")).read())
-        self.assertIn("writing", json.load(open(os.path.join(self.home, "config.json")))["plugins_added"])
+        readme = read_file(os.path.join(self.home, "context", "writing", "README.md"))
+        self.assertEqual(readme, read_file(os.path.join(self.home, "plugins", "writing", "context-template", "writing", "README.md")))
+        self.assertIn("writing", json.loads(read_file(os.path.join(self.home, "config.json")))["plugins_added"])
 
     def test_equity_research_alone_gets_modelings_readme(self):
         self.fresh(); self.cli("plugins", "add", "equity-research")
@@ -164,8 +165,17 @@ class AddedPlugins(PluginTest):
 
     def test_remove_on_an_older_setup_keeps_the_others(self):
         self.cli("plugins", "remove", "writing")
-        added = set(json.load(open(os.path.join(self.home, "config.json")))["plugins_added"])
+        added = set(json.loads(read_file(os.path.join(self.home, "config.json")))["plugins_added"])
         self.assertNotIn("writing", added); self.assertIn("studying", added); self.assertIn("ai-check", added)
+
+    def test_new_install_comes_with_writing_modeling_and_powerpoint(self):
+        with open(os.path.join(REPO, "config.example.json")) as f: self.config["plugins_added"] = json.load(f)["plugins_added"]
+        self.write_config()
+        self.assertEqual({e["kind"] for e in self.cli_json("examples", "--json")}, {"you", "writing", "modeling", "powerpoint"})
+        ps = {p["id"]: p for p in self.cli_json("plugins", "--json")}
+        self.assertTrue(all(ps[x]["added"] for x in ("ai-check", "writing", "modeling", "powerpoint")))
+        self.assertFalse(any(ps[x]["added"] for x in ("equity-research", "studying", "recruiting")))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "context", "equity-research")))   # not added: no folder
 
     def test_unknown_plugin_is_refused(self):
         r = self.cli("plugins", "add", "nope", check=False)
@@ -247,3 +257,61 @@ class Removal(PluginTest):
         self.put(os.path.join(self.plugins, "broken", "playbooks", "b-job", "PLAYBOOK.md"), "---\nrole: B\n---\nx\n")
         self.assertNotIn("broken", {p["id"] for p in self.cli_json("plugins", "--json")})
         self.assertNotIn("b-job", {p["id"] for p in self.cli_json("json")["playbooks"]})
+
+
+class BundledSkills(PluginTest):
+    """2026-12-18: Studying and Recruiting ship the skills they run on (socratic-tutor, interview-coach), so they work on
+    a fresh install. A user who already has a skill in ~/.claude/skills doesn't get a second copy."""
+    def test_skills_ship_with_their_licenses(self):
+        for pid, names in (("studying", ["socratic-tutor"]), ("recruiting", ["socratic-tutor", "interview-coach"])):
+            for name in names:
+                folder = os.path.join(REPO, "plugins", pid, "skills", name)
+                self.assertTrue(os.path.isfile(os.path.join(folder, "SKILL.md")), (pid, name))
+                self.assertTrue([f for f in os.listdir(folder) if f.startswith("LICENSE")], (pid, name))
+            m = json.loads(read_file(os.path.join(REPO, "plugins", pid, ".claude-plugin", "plugin.json")))
+            self.assertEqual(m["name"], pid)
+
+    def plugin_dirs(self, script):
+        args = script.split()
+        return [args[i + 1].strip("'") for i, a in enumerate(args) if a == "--plugin-dir"]
+
+    def test_bob_and_drills_load_the_bundled_skills_for_a_new_user(self):
+        self.cli("start")
+        # Recruiting brings socratic-tutor and interview-coach, so Studying's copy of socratic-tutor isn't loaded twice
+        self.assertEqual(self.plugin_dirs(self.text(self.path("run", "main.sh"))), [os.path.join(self.plugins, "recruiting")])
+        folder = os.path.join(self.tmp, "Recruiting"); os.makedirs(folder)
+        self.write_config(recruiting_folder=folder, recruiting_track="equity research")
+        self.cli("drill")
+        self.assertEqual(self.plugin_dirs(self.text(self.path("run", "drill.sh"))), [os.path.join(self.plugins, "recruiting")])
+
+    def test_studying_alone_brings_its_own_copy(self):
+        self.write_config(plugins_added=["studying"])
+        self.cli("start")
+        self.assertEqual(self.plugin_dirs(self.text(self.path("run", "main.sh"))), [os.path.join(self.plugins, "studying")])
+
+    def test_a_removed_plugin_brings_no_skills(self):
+        self.write_config(plugins_added=["writing"])
+        self.cli("start")
+        self.assertEqual(self.plugin_dirs(self.text(self.path("run", "main.sh"))), [])
+
+    def test_skills_the_user_already_has_are_not_loaded_twice(self):
+        for name in ("socratic-tutor", "interview-coach"):
+            self.put(os.path.join(self.fakehome, ".claude", "skills", name, "SKILL.md"), "---\nname: " + name + "\n---\n")
+        self.cli("start")
+        self.assertEqual(self.plugin_dirs(self.text(self.path("run", "main.sh"))), [])
+        self.make_plugin(manifest={"workers": ["demo-job"]}, skills_dir=True)   # a skill the user doesn't have still loads
+        argv, _ = self.spawn("demo-job")
+        self.assertIn("--plugin-dir", argv)
+
+    def test_plain_claude_opens_bob_with_the_same_skills(self):
+        # the shell wrapper runs `conductor start --here`: Bob in this terminal, same arguments as the dashboard's window
+        work = os.path.join(self.tmp, "work"); os.makedirs(work)
+        r = subprocess.run([sys.executable, CLI, "start", "--here"], cwd=work, env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        call = self.calls("claude")[-1]
+        self.assertEqual(call["env"].get("CONDUCTOR_ROLE"), "main")
+        self.assertEqual(os.path.realpath(call["cwd"]), os.path.realpath(work))
+        a = call["argv"]
+        self.assertIn("CONDUCTOR.md", a[a.index("--append-system-prompt-file") + 1])
+        self.assertEqual(a[a.index("--plugin-dir") + 1], os.path.join(self.plugins, "recruiting"))
+        self.assertEqual(self.calls("osascript"), [])   # no new window

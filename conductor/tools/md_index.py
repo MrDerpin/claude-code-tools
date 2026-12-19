@@ -2,11 +2,13 @@
 """md_index.py <folder> [--out <index.md>] [--depth 3]: lists every heading in the folder's markdown files with file and line ("a topic index"), so a study session opens only the part it needs; writes nothing unless --out is given.
 
 Headings deeper than --depth (default 3: #, ##, ###) are left out. Files are listed in folder order; skipped: hidden
-folders, files named README.md or INDEX.md, and earlier indexes this script wrote.
+folders, files named README.md or INDEX.md, and earlier indexes this script wrote; inside a file, YAML front matter and
+fenced code (``` or ~~~) are skipped.
 """
 import os, re, sys
 
-HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")   # "# Learning C#" keeps its #; "## Closed ##" doesn't
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 
 
 def index(folder, depth=3):
@@ -16,12 +18,20 @@ def index(folder, depth=3):
         for f in sorted(files):
             if not f.lower().endswith(".md") or f in ("README.md", "INDEX.md"): continue
             p = os.path.join(root, f); rel = os.path.relpath(p, folder)
-            heads, in_code = [], False
+            heads, fence, front = [], None, False
             with open(p, encoding="utf-8", errors="replace") as fh:
                 for n, line in enumerate(fh, 1):
                     if n == 1 and line.startswith("# Topic index:"): break
-                    if line.strip().startswith("```"): in_code = not in_code; continue
-                    m = None if in_code else HEADING.match(line)
+                    if n == 1 and line.rstrip() == "---": front = True; continue   # YAML front matter
+                    if front:
+                        if line.rstrip() in ("---", "..."): front = False
+                        continue
+                    f = FENCE.match(line)
+                    if fence:
+                        if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence): fence = None
+                        continue
+                    if f: fence = f.group(1); continue
+                    m = HEADING.match(line)
                     if m and len(m.group(1)) <= depth: heads.append((n, len(m.group(1)), m.group(2)))
             if heads: out.append((rel, heads))
     return out
@@ -42,10 +52,13 @@ def main(argv):
     if len(args) != 1: sys.exit(__doc__.splitlines()[0])
     folder = os.path.abspath(os.path.expanduser(args[0]))
     if not os.path.isdir(folder): sys.exit(f"No folder at {folder}")
-    depth = int(argv[argv.index("--depth") + 1]) if "--depth" in argv else 3
+    opt = lambda name: argv[argv.index(name) + 1] if argv.index(name) + 1 < len(argv) and not argv[argv.index(name) + 1].startswith("--") else ""
+    if "--depth" in argv and opt("--depth") not in list("123456"): sys.exit("--depth needs a number from 1 to 6.\n" + __doc__.splitlines()[0])
+    if "--out" in argv and not opt("--out"): sys.exit("--out needs a file name.\n" + __doc__.splitlines()[0])
+    depth = int(opt("--depth")) if "--depth" in argv else 3
     idx = index(folder, depth); text = render(folder, idx)
     if "--out" in argv:
-        out = os.path.abspath(os.path.expanduser(argv[argv.index("--out") + 1]))
+        out = os.path.abspath(os.path.expanduser(opt("--out")))
         with open(out, "w", encoding="utf-8") as f: f.write(text + "\n")
         print(f"Wrote {out} ({sum(len(h) for _, h in idx)} headings from {len(idx)} files).")
     else:

@@ -1,6 +1,6 @@
 """Workers: spawn, the budget caps, progress/done/ask/tell, kill, clear, and dead-process cleanup."""
-import json, os, time
-from helpers import ConductorTest, dead_pid
+import glob, json, os, shlex, time
+from helpers import ConductorTest, dead_pid, read_file
 
 
 class Budget(ConductorTest):
@@ -31,6 +31,16 @@ class Budget(ConductorTest):
 class Spawn(ConductorTest):
     def spawn(self, *args, env=None, check=True):
         return self.cli("spawn", *args, env={"FAKE_CLAUDE_SLEEP": "20", **(env or {})}, check=check)
+
+    def test_sessions_find_this_conductor_first(self):
+        """2026-12-19 audit: another program called `conductor` on the PATH must never answer a Worker's, Bob's or
+        Steve's `conductor say`: every session they start has this folder's bin/ first."""
+        own = os.path.join(self.home, "bin")
+        self.spawn("proofread", "check it", "--dir", self.tmp)
+        self.assertEqual(self.wait_for(lambda: self.calls("claude"))[0]["path0"], own)
+        self.spawn("proofread", "watch it", "--dir", self.tmp, "--terminal")
+        script = self.wait_for(lambda: [f for f in glob.glob(os.path.join(self.path("run"), "w2.sh"))])[0]
+        self.assertIn("export PATH=" + shlex.quote(own) + ':"$PATH"', read_file(script))
 
     def test_spawn_starts_a_headless_worker_with_its_playbook(self):
         f = os.path.join(self.tmp, "memo.md")
@@ -134,14 +144,11 @@ class Lifecycle(ConductorTest):
         self.start_session("s-main", role="main")   # Bob
         self.make_worker("w4", parent="s-main", parent_name="Bob", session_id="s-w4")
 
-    def test_start_progress_goes_to_the_parent_other_progress_does_not(self):
+    def test_progress_notes_stay_on_the_dashboard(self):   # 2026-12-18: start notes too (tests/test_final_report.py)
         self.cli("progress", "w4", "Starting: proofread memo.md")
         self.assertEqual(self.read("workers", "w4")["progress"], "Starting: proofread memo.md")
-        notes = self.jload(self.path("notes", "bob.json"))
-        self.assertEqual(len(notes), 1)
-        self.assertIn("[Worker start] w4", notes[0]["text"])
         self.cli("progress", "w4", "halfway")
-        self.assertEqual(len(self.jload(self.path("notes", "bob.json"))), 1)
+        self.assertFalse(os.path.exists(self.path("notes", "bob.json")))
 
     def test_done_marks_it_and_tells_the_parent(self):
         self.cli("done", "w4", "Fixed 12 typos")

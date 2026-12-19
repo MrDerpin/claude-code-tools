@@ -22,24 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu(); menu.delegate = self; item.menu = menu
         notifier = Notifier(store: store) { [weak self] in self?.store.tab = 1; self?.openDashboard() }
-        // Which models this Claude login can use, for the model dropdowns: checked again when over a week old (2026-12-18).
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            _ = runCLI(["models", "--if-stale"]); DispatchQueue.main.async { self?.store.refresh() }
-        }
-        // Option+Left / Option+Right: previous / next tab, like switching sheets. Stops at the ends. Left alone while a
-        // text field is being edited (search, drop note, Settings), where Option+arrow moves by word.
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self = self, let w = self.window, e.window === w, w.attachedSheet == nil,
-                  e.keyCode == 123 || e.keyCode == 124,
-                  e.modifierFlags.intersection([.option, .command, .control, .shift]) == .option,
-                  !(w.firstResponder is NSText) else { return e }
-            guard let i = tabOrder.firstIndex(of: self.store.tab) else { return e }
-            let j = e.keyCode == 124 ? min(i + 1, tabOrder.count - 1) : max(i - 1, 0)
-            if j != i { self.store.tab = tabOrder[j] }
-            return nil
-        }
         PluginWindows.shared.store = store
-        store.onChange = { [weak self] s in self?.updateTitle(s); self?.notifier.observe(s) }
+        store.onChange = { [weak self] s in self?.updateTitle(s); self?.notifier.observe(s); self?.afterFeed() }
         updateTitle(store.snap)
         store.start()
         if CommandLine.arguments.contains("--usage") { store.tab = 1 }
@@ -48,26 +32,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if CommandLine.arguments.contains("--history") { store.tab = 3; openDashboard() }
         if CommandLine.arguments.contains("--ai-check") { PluginWindows.shared.show("ai-check") }
         if CommandLine.arguments.contains("--recruiting") { PluginWindows.shared.show("recruiting") }
-        if let ki = CommandLine.arguments.firstIndex(of: "--hotkey-test"), ki + 1 < CommandLine.arguments.count {
-            // test: feed Option+arrow key events through the app's own event path and log which tab each lands on
-            let out = CommandLine.arguments[ki + 1]
-            store.tab = 0; openDashboard()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
-                guard let w = window else { exit(1) }
-                func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = .option) {
-                    if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: w.windowNumber,
-                                                context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) { NSApp.sendEvent(e) }
-                }
-                var log: [String] = ["start \(store.tab)"]
-                for _ in 0..<6 { key(124); log.append("R\(store.tab)") }
-                for _ in 0..<6 { key(123); log.append("L\(store.tab)") }
-                key(124, [.option, .shift]); log.append("shift+opt+R \(store.tab)")
-                let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 10, height: 10)); w.contentView?.addSubview(tf); w.makeFirstResponder(tf)
-                key(124); log.append("in text field R \(store.tab) (first responder is text: \(w.firstResponder is NSText))")
-                try? log.joined(separator: " ").write(toFile: out, atomically: true, encoding: .utf8)
-                exit(0)
-            }
-        }
         if let wi = CommandLine.arguments.firstIndex(of: "--work-capture"), wi + 2 < CommandLine.arguments.count {
             // test: open one work plugin's window and save it as a PNG (our own window, no Screen Recording permission needed)
             let pid = CommandLine.arguments[wi + 1], out = CommandLine.arguments[wi + 2]
@@ -85,14 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if let ci = CommandLine.arguments.firstIndex(of: "--tabswitch-capture"), ci + 1 < CommandLine.arguments.count {
             // test: capture this app's own dashboard window (no Screen Recording permission needed for our own window)
-            // every ~8 ms after a tab switch, as PNGs in <outdir>/<from>-<to>-<ms>.png. --click switches through the segmented
-            // control's own action (like a real click) instead of setting the tab directly.
+            // every ~8 ms after a tab switch, as PNGs in <outdir>/<from>-<to>-<ms>.png. --mouse presses the tab bar like a real
+            // click instead of setting the tab directly.
             let dir = CommandLine.arguments[ci + 1]; try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            let click = CommandLine.arguments.contains("--click")
             store.tab = 0; openDashboard()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [self] in
                 guard let w = window else { exit(1) }
-                func seg(_ v: NSView) -> NSSegmentedControl? { (v as? NSSegmentedControl) ?? v.subviews.lazy.compactMap(seg).first }
                 var pairs: [(Int, Int)] = [(0, 1), (1, 2), (2, 3), (3, 0)]
                 func shot(_ name: String) {
                     if let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(w.windowNumber), [.boundsIgnoreFraming, .nominalResolution]) {
@@ -110,18 +72,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                         n += 1; if n > 60 { tm.invalidate(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { next() } }
                     }
                     RunLoop.main.add(tm, forMode: .common)   // keeps firing during the control's mouse tracking loop
-                    if CommandLine.arguments.contains("--mouse"), let cv = w.contentView, let idx = tabOrder.firstIndex(of: b) {
-                        // a real press on the tab bar (centred, TabBar.width wide, ~14 pt from the top): mouse down on the
-                        // segment's centre, mouse up 120 ms later (posted, so any tracking loop sees it)
+                    if CommandLine.arguments.contains("--mouse"), let idx = tabOrder.firstIndex(of: b) {
+                        // a real press on the tab's centre (TabBar.frames): mouse down, mouse up 120 ms later (posted, so
+                        // any tracking loop sees it)
                         let f = TabBar.frames[tabOrder[idx]] ?? .zero
                         let pt = NSPoint(x: f.midX, y: w.frame.height - f.midY)   // .global is window coordinates, title bar included
-                        _ = cv
                         func ev(_ t: NSEvent.EventType) -> NSEvent? { NSEvent.mouseEvent(with: t, location: pt, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                                                           windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: t == .leftMouseDown ? 1 : 0) }
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { if let u = ev(.leftMouseUp) { NSApp.postEvent(u, atStart: false) } }
                         if let d = ev(.leftMouseDown) { NSApp.sendEvent(d) }
-                    } else if click, let sc = seg(w.contentView!), let idx = tabOrder.firstIndex(of: b) {
-                        sc.selectedSegment = idx; _ = sc.sendAction(sc.action, to: sc.target)
                     } else { store.tab = b }
                 }
                 next()
@@ -178,7 +137,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             return
         }
         if CommandLine.arguments.contains("--show") || CommandLine.arguments.contains("--usage") { openDashboard() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.welcomeIfNeeded() }
     }
 
     /// Menu bar dots, one group each, split by a thin rounded vertical bar (Next Event's shape): the main agent's orange ●
@@ -191,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var groups: [NSAttributedString] = []
         func group(_ count: Int?, _ dot: NSColor) -> NSAttributedString {
             let g = NSMutableAttributedString()
-            if let c = count { g.append(NSAttributedString(string: "\(c)", attributes: [.foregroundColor: NSColor.white, .font: font])) }
+            if let c = count { g.append(NSAttributedString(string: "\(c)", attributes: [.foregroundColor: NSColor.labelColor, .font: font])) }
             g.append(NSAttributedString(string: "●", attributes: [.foregroundColor: dot, .font: font]))
             return g
         }
@@ -204,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         func bar() -> NSAttributedString {
             let a = NSTextAttachment()
             a.image = NSImage(size: NSSize(width: 4, height: 15), flipped: false) { r in
-                NSColor.white.setFill()
+                NSColor.labelColor.setFill()   // white on a dark menu bar (the user's pick), black on a light one
                 NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0), xRadius: 1.5, yRadius: 1.5).fill()
                 return true
             }
@@ -218,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if i > 0 { t.append(bar()); t.append(NSAttributedString(string: " ", attributes: [.font: font])) }
             t.append(g)
         }
-        if t.length == 0 { t.append(NSAttributedString(string: "○", attributes: [.font: font])) }
+        if t.length == 0 { t.append(NSAttributedString(string: "○", attributes: [.foregroundColor: NSColor.labelColor, .font: font])) }
         t.append(bar())
         item.button?.attributedTitle = t
         var tip: [String] = []
@@ -244,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let b = NSMenuItem(title: "Budget: \(s.budget.mode.uppercased()) · \(s.liveWorkers.count)/\(s.budget.cap) workers", action: nil, keyEquivalent: "")
         b.isEnabled = false; menu.addItem(b)
         menu.addItem(.separator())
-        add(menu, "Open Dashboard", #selector(openDashboard), "d")
+        add(menu, "Open Dashboard", #selector(openDashboard), "")
         if s.main == nil { add(menu, "Open \(s.mainName)", #selector(startMain), "") }
         else { add(menu, "Show \(s.mainName)'s Terminal", #selector(focusMain), "") }
         if !s.liveWorkers.isEmpty { add(menu, "Stop All Workers", #selector(stopAll), "") }
@@ -253,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add(menu, "Open Context Folder", #selector(openExamplesFolder), "")
         if s.canLearn { add(menu, "Learn From My Examples", #selector(learn), "") }
         menu.addItem(.separator())
-        add(menu, "Quit Claude Dashboard", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
+        add(menu, "Quit Claude Dashboard", #selector(NSApplication.terminate(_:)), "", target: NSApp)
     }
 
     private func add(_ menu: NSMenu, _ title: String, _ sel: Selector, _ key: String, target: AnyObject? = nil) {
@@ -265,16 +223,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc func startMain() { store.act(["start"]) }
     @objc func focusMain() { store.act(["focus", "main"]) }
     @objc func stopAll() { store.act(["kill", "all"]) }
-    @objc func openExamplesFolder() { store.act(["examples"]); store.tab = 2; openDashboard() }
+    @objc func openExamplesFolder() { openExamples(store.snap.examplesPath); store.tab = 2; openDashboard() }
     @objc func learn() { store.act(["learn"]) }
-    @objc func quickStart() { openDashboard(); store.sheet = .quickStart }
+    @objc func quickStart() { openDashboard(); if !store.sheetUp { store.sheet = .quickStart } }   // never over setup, a drop or a review
 
-    /// First launch only: show the Quick Start (plus a note about the examples folder, which makes formatting and proofreading match you).
-    func welcomeIfNeeded() {
-        let key = "welcomedV1"
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
-        runCLI(["examples"])  // creates examples/ with READMEs
+    /// Test runs (--tabswitch-*, --menubar-test, …) never open the setup window or check models.
+    static let isTestRun = CommandLine.arguments.dropFirst().contains { a in
+        a.hasPrefix("--render-") || a.hasPrefix("--tabswitch-") ||
+            ["--menubar-test", "--work-capture", "--watch-test", "--notify-test"].contains(a)
+    }
+    private var launchChecked = false, welcomePending = false
+
+    /// After every feed (Store.onChange). The first one decides: setup done (setup_done true or missing) → check which
+    /// models this login can use if that's over a week old (2026-12-18); setup not done → the setup window, whose own
+    /// `welcome status --check` does that check, so the two never run at once. The window waits while another sheet,
+    /// a drop or a typed task is up and opens on a later feed. Closing it without finishing shows it again next launch.
+    func afterFeed() {
+        if !launchChecked {
+            launchChecked = true
+            if store.snap.settings.setupDone {
+                if !AppDelegate.isTestRun {
+                    DispatchQueue.global(qos: .utility).async { [weak self] in
+                        _ = runCLI(["models", "--if-stale"]); DispatchQueue.main.async { self?.store.refresh() }
+                    }
+                }
+            } else if !AppDelegate.isTestRun {
+                welcomePending = true
+                store.act(["examples"])   // makes the Context folder's you/ section if it's missing (off the main thread)
+            }
+        }
+        guard welcomePending, !store.sheetUp else { return }
+        welcomePending = false
         openDashboard()
         store.sheet = .welcome
     }
@@ -305,8 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // Keep the bright robot in the Dock: macOS can fall back to a dimmed copy of the bundle icon when the app isn't frontmost.
     func applicationDidResignActive(_ n: Notification) { NSApp.applicationIconImage = renderIcon(size: 512) }
-    func applicationDidBecomeActive(_ n: Notification) { NSApp.applicationIconImage = renderIcon(size: 512) }
-    func applicationDidUpdate(_ n: Notification) {}
+    func applicationDidBecomeActive(_ n: Notification) { NSApp.applicationIconImage = renderIcon(size: 512); notifier?.recheckPermission() }
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { openDashboard(); return true }
 }

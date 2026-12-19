@@ -45,8 +45,12 @@ struct TabBar: View {
 struct DashboardView: View {
     @EnvironmentObject var store: Store
     var body: some View {
-        let s = store.snap
         VStack(spacing: 0) {
+        if !store.cliError.isEmpty {
+            Text("The dashboard can't read Conductor's status (\(toolFolder)/bin/conductor): \(store.cliError)")
+                .font(.caption).foregroundColor(.white).lineLimit(2).padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading).background(Color.red.opacity(0.85))
+        }
         TabBar().frame(maxWidth: .infinity)
             .overlay(alignment: .leading) {   // far left (the user, 2026-12-03); opens the Plugins page (t32)
                 Button { store.sheet = .plugins } label: { Label("Plugins", systemImage: "puzzlepiece.extension") }
@@ -54,8 +58,8 @@ struct DashboardView: View {
             }
             .overlay(alignment: .trailing) {
                 HStack(spacing: 10) {
-                    Button { store.sheet = .quickStart } label: { Image(systemName: "questionmark.circle") }.help("Quick Start")
-                    Button { store.sheet = .settings } label: { Image(systemName: "gearshape") }.help("Settings")
+                    Button { store.sheet = .quickStart } label: { Image(systemName: "questionmark.circle") }.help("Quick Start").accessibilityLabel("Quick Start")
+                    Button { store.sheet = .settings } label: { Image(systemName: "gearshape") }.help("Settings").accessibilityLabel("Settings")
                 }
                 .buttonStyle(.borderless).font(.title3).foregroundColor(.secondary)
             }
@@ -81,7 +85,8 @@ struct DashboardView: View {
             case .settings: SettingsView().environmentObject(store)
             case .plugins: PluginsView().environmentObject(store)
             case .quickStart: QuickStartView(first: false).environmentObject(store)
-            case .welcome: QuickStartView(first: true).environmentObject(store)
+            case .welcome: WelcomeView().environmentObject(store)   // first-run setup (2026-12-18; was Quick Start)
+            case .changes(let wid, let role): WorkerChangesView(wid: wid, role: role).environmentObject(store)   // here, not under the tab's .id
             }
         }
 
