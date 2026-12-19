@@ -32,7 +32,7 @@ If `$CONDUCTOR_HOME/context/equity-research/NOTES.md` exists, read it first. It 
 - Start with any local filings or notes the task names.
 
 ## Model handoff
-If a model is needed, don't build it unless the task says so. Hand off the numbers list and point to the Model Formatter conventions in `$CONDUCTOR_HOME/context/modeling/NOTES.md`. If you do build one, follow those conventions.
+If a model is needed, don't build it yourself: say so in your report, so the main agent can start the Model Builder, which fills the user's own template. Hand off the numbers you found, each with its source.
 
 ## Output
 One markdown ramp-up pack, saved where the task says. Write nowhere else.

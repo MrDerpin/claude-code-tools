@@ -66,7 +66,7 @@ class WorkersPort(PluginTest):
             self.assertEqual(pbs[pid]["plugin"], owner, pid)
             self.assertTrue(os.path.isfile(os.path.join(self.home, "plugins", owner, "playbooks", pid, "PLAYBOOK.md")), pid)
         for pid in ("proofread", "fact-check", "source-research", "learn-style", "model-formatting", "deck-polish",
-                    "voice-pass", "writeup-formatting", "ramp-up", "data-extraction"):   # core (work plugins scrapped 2026-12-18)
+                    "voice-pass", "writeup-formatting", "ramp-up", "data-extraction", "model-builder"):   # core (work plugins scrapped 2026-12-18)
             self.assertEqual(pbs[pid]["plugin"], "", pid)
 
     def test_every_plugin_worker_exists_and_every_plugin_is_available(self):

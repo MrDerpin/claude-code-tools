@@ -13,7 +13,8 @@
     "ramp-up",
     "source-research",
     "fact-check",
-    "data-extraction"
+    "data-extraction",
+    "model-builder"
   ],
-  "about": "Ramp up on a company or sector your way. Drop in ramp-up packs you like and click Learn. Uses your Modeling context too."
+  "about": "Ramp up on a company or sector your way. Drop in ramp-up packs you like and click Learn. Uses your Modeling context and its Model Builder too."
 }

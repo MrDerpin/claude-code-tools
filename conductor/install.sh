@@ -121,6 +121,6 @@ echo "of your own work in, then click Learn on the Context tab. Add more on the 
 echo "Context folder too; Studying and Recruiting use their own folders, which their windows help you set up)."
 echo "The usage budget and monthly usage alerts read the Claude Usage tool's rate_limits.json (this installer doesn't set that up:"
 echo "install Claude Usage too). Set rate_limits_path in config.json if yours lives elsewhere."
-echo "Optional, for the Word, PowerPoint, Excel and PDF scripts Workers use: pip3 install python-docx python-pptx openpyxl pymupdf"
+echo "Optional, for the Word, PowerPoint, Excel and PDF scripts Workers use: pip3 install python-docx python-pptx openpyxl lxml pymupdf"
 echo "The dashboard opens a short setup window the first time: your Claude login, your name, plugins and five quick questions."
 echo "More in $HERE/QUICKSTART.md (the ? button). To remove Conductor: bash $HERE/uninstall.sh"

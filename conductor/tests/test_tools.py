@@ -427,7 +427,9 @@ class Wiring(ConductorTest):
         self.assertNotIn("deck_check.py", prompt)
 
     def test_playbook_without_tools_gets_no_list(self):
-        self.assertNotIn("Scripts for this job", self.spawn("learn-style"))
+        self.put(os.path.join(self.home, "playbooks", "no-tools", "PLAYBOOK.md"),
+                 "---\nrole: Plain Helper\nmodel: haiku\nskills: none\nuse_when: a test.\n---\n# Plain Helper\n")
+        self.assertNotIn("Scripts for this job", self.spawn("no-tools"))
 
     def test_conductor_tools_lists_core_and_plugin_tools(self):
         self.put(os.path.join(self.home, "plugins", "studying", "tools", "demo_tool.py"), '"""demo_tool.py: a demo."""\n')

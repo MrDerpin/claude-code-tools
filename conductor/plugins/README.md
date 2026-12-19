@@ -13,7 +13,7 @@ A plugin plugs into core through ports. Every port is optional; core reads them 
 | tools | `tools/<name>.py`, its docstring's first line = how to run it | lists each one in the brief of this plugin's Workers, to run before doing the job by hand (after any core `tools/` scripts its playbook names in a `tools:` header). Files starting with `_` are helpers, not listed. `conductor tools` shows them all. |
 | skills | `skills/<name>/SKILL.md` (with its LICENSE) plus `.claude-plugin/plugin.json`, and/or `"skills": ["<name>"]` | a `skills/` folder is loaded (`--plugin-dir`) for this plugin's Workers, and for Bob (and drills) while the plugin is added; skills the user already has in `~/.claude/skills` aren't loaded twice, nor one two plugins both bundle. Named skills are listed in Workers' briefs. Either keeps skills on even if the playbook says `skills: none`. Studying bundles socratic-tutor; Recruiting bundles socratic-tutor and interview-coach (both MIT). |
 
-Playbooks Bob uses on their own (proofread, voice-pass, model-formatting and the rest) live in core `playbooks/`; a plugin lists them in `workers` to show them.
+Playbooks Bob uses on their own (proofread, voice-pass, model-builder, model-formatting and the rest) live in core `playbooks/`; a plugin lists them in `workers` to show them.
 
 Shipped (2026-12-18): **Writing**, **Modeling**, **Equity Research**, **PowerPoint** (work: each brings its Context folder; their Workers' playbooks are in core `playbooks/`), **Studying** and **Recruiting** (their own Desktop folders, no Context folder), **Morning Brief** and **AI Check** (launchers).
 
