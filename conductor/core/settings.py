@@ -42,7 +42,8 @@ def user_text_error(val, what="A name"):
 def settings_view():
     c = cfg(); n = {**DEFAULTS["notifications"], **(c.get("notifications") or {})}
     return {"main_name": MN(), "dev_name": DN(),
-            "user_name": c.get("user_name") or "", "user_pronouns": c.get("user_pronouns") or "", "setup_done": bool(c.get("setup_done")),
+            "user_name": c.get("user_name") or "", "user_pronouns": c.get("user_pronouns") or "",
+            "sec_user_agent": c.get("sec_user_agent") or "", "setup_done": bool(c.get("setup_done")),
             "colors": {"main": MAIN_COLOR, "worker": WORKER_COLOR, "dev": DEV_COLOR},
             "roles": [{"id": p["id"], "role": p.get("role", p["id"]), "color": p.get("color", ""), "default": p.get("default_color", "")}
                       for p in playbooks()],

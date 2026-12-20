@@ -920,7 +920,8 @@ def _on_off(val, key):
 def cmd_settings(a):
     """settings [--json] | settings set <key> <value> | settings reset colors|names|notifications: what the dashboard's
         Settings sheet calls; saves to config.json. Keys: main_name, dev_name, user_name, user_pronouns (what agents call
-        you; "" clears), model.main|dev (a model id, alias or label
+        you; "" clears), sec_user_agent (your name and email, sent only to SEC EDGAR when the Model Builder downloads
+        filings; "" clears), model.main|dev (a model id, alias or label
         like "Sonnet 5.5"; takes effect the next time that agent opens), color.main|worker|dev,
         color.role.<playbook id>, notify.enabled|finished|needs_you|usage|weekly_recap (on/off), user_name_asked (on/off).
         Open sessions keep their names until they close."""
@@ -948,6 +949,12 @@ def cmd_settings(a):
         err = user_text_error(val, "Your name" if key == "user_name" else "Pronouns")
         if err: die(err)
         save(lambda r: r.update({key: val, **({"user_name_asked": True} if key == "user_name" else {})}))
+    elif key == "sec_user_agent":   # the user's contact for SEC EDGAR (2026-12-19): only tools/edgar_facts.py sends it, only to the SEC
+        if re.search(r"[\x00-\x1f\x7f]", val) or len(val) > 120: die("Give a name and email on one line, at most 120 characters.")
+        try: val.encode("latin-1")
+        except UnicodeEncodeError: die("Use Latin letters for the SEC contact (web request headers can't carry other scripts).")
+        if val and not re.search(r"\S+@\S+\.\S+", val): die('Give a name and an email, e.g. "Jane Doe jane@example.com" (the SEC asks for a way to reach you).')
+        save(lambda r: r.update({key: val}) if val else r.pop(key, None))
     elif key == "user_name_asked":   # Bob asked and the user would rather not say: he doesn't ask again
         save(lambda r: r.update({key: _on_off(val, key)}))
     elif key in ("model.main", "model.dev"):

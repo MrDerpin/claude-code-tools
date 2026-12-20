@@ -74,6 +74,21 @@ struct Main {
             print("plugins: " + store.plugins.map { "\($0.section)/\($0.name)=\(!$0.added ? "add" : $0.available ? "open" : $0.why)" }.joined(separator: ", "))
             exit(0)
         }
+        if let si = args.firstIndex(of: "--render-settings"), si + 1 < args.count {   // test: draw the Settings sheet (read-only; 2026-12-19)
+            _ = NSApplication.shared
+            if args.contains("--dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
+            let store = Store(); store.refresh()
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+            let hv = NSHostingView(rootView: SettingsView().environmentObject(store)
+                .background(Color(nsColor: .windowBackgroundColor))); w.contentView = hv
+            RunLoop.main.run(until: Date().addingTimeInterval(3)); hv.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            if let rep = hv.bitmapImageRepForCachingDisplay(in: hv.bounds) {
+                hv.cacheDisplay(in: hv.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[si + 1]))
+            }
+            print("rendered settings, sec contact set=\(!store.snap.settings.secContact.isEmpty)")
+            exit(0)
+        }
         if let wi = args.firstIndex(of: "--render-welcome"), wi + 1 < args.count {   // test: draw one step of the setup window (--step 0-4; read-only, never saves, no model check: cached status only)
             _ = NSApplication.shared
             if args.contains("--dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }

@@ -123,11 +123,12 @@ struct AppSettings {
     var modelChoices: [(id: String, label: String, usable: Bool)] = []   // only models this login can use (core/models.py)
     var modelsChecked: Double = 0
     var userName = "", userPronouns = ""   // what agents call the user (2026-12-18)
+    var secContact = ""                    // sec_user_agent: name + email the Model Builder sends to SEC EDGAR (2026-12-19)
     var setupDone = true                   // false: the app shows the setup window (Welcome.swift); true until the feed says otherwise
     init() {}
     init(_ j: J) {
         let m = j["models"] as? J ?? [:]
-        userName = j.s("user_name"); userPronouns = j.s("user_pronouns"); setupDone = (j["setup_done"] as? Bool) ?? true
+        userName = j.s("user_name"); userPronouns = j.s("user_pronouns"); secContact = j.s("sec_user_agent"); setupDone = (j["setup_done"] as? Bool) ?? true
         mainModel = m.s("main"); devModel = m.s("dev"); mainModelLabel = m.s("main_label"); devModelLabel = m.s("dev_label")
         modelChoices = ((j["model_choices"] as? [J]) ?? []).map { (id: $0.s("id"), label: $0.s("label"), usable: ($0["usable"] as? Bool) ?? true) }
         modelsChecked = j.d("models_checked") ?? 0

@@ -58,6 +58,16 @@ class UserNameSettings(ConductorTest):
         self.cli("settings", "set", "user_pronouns", "")   # empty clears
         self.assertEqual(self.settings()["user_pronouns"], "")
 
+    def test_sec_contact_needs_an_email_and_empty_clears_it(self):   # 2026-12-19: the Model Builder's SEC downloads
+        self.assertNotEqual(self.cli("settings", "set", "sec_user_agent", "Ada Lovelace", check=False).returncode, 0)
+        self.assertNotEqual(self.cli("settings", "set", "sec_user_agent", "Ada ada@example.com\nx", check=False).returncode, 0)
+        self.assertNotEqual(self.cli("settings", "set", "sec_user_agent", "李 ada@example.com", check=False).returncode, 0)
+        self.cli("settings", "set", "sec_user_agent", "Ada Lovelace ada@example.com")
+        self.assertEqual(self.settings()["sec_user_agent"], "Ada Lovelace ada@example.com")
+        self.cli("settings", "set", "sec_user_agent", "")
+        self.assertEqual(self.settings()["sec_user_agent"], "")
+        self.assertNotIn("sec_user_agent", self.jload(os.path.join(self.home, "config.json")))
+
 
 class Welcome(ConductorTest):
     def config_now(self): return self.jload(os.path.join(self.home, "config.json"))

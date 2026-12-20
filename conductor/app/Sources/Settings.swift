@@ -34,6 +34,9 @@ struct SettingsView: View {
     @State private var pronouns = ""
     @State private var userNote = ""
     @State private var userError = ""
+    @State private var secContact = ""    // sec_user_agent (2026-12-19)
+    @State private var secNote = ""
+    @State private var secError = ""
 
     private func notif(_ key: String, _ title: String) -> some View {
         Toggle(title, isOn: Binding(
@@ -80,6 +83,16 @@ struct SettingsView: View {
                         Spacer()
                         Button("Run setup again") { store.sheet = .welcome }
                     }
+                }
+                Section("SEC filings (Model Builder)") {
+                    TextField("Your name and email", text: $secContact, prompt: Text("Jane Doe jane@example.com"))
+                    HStack {
+                        Text(secNote.isEmpty ? "The SEC asks anyone downloading filings to say who they are. Sent only to the SEC, so the Model Builder can read segment numbers." : secNote)
+                            .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Save") { saveSEC() }
+                    }
+                    if !secError.isEmpty { Text(secError).font(.caption).foregroundColor(.red) }
                 }
                 Section("Notifications") {
                     notif("enabled", "Show notifications")
@@ -136,6 +149,7 @@ struct SettingsView: View {
         .onAppear {
             mainName = store.snap.settings.mainName; dev = store.snap.settings.devName
             userName = store.snap.settings.userName; pronouns = store.snap.settings.userPronouns
+            secContact = store.snap.settings.secContact
         }
     }
 
@@ -147,6 +161,18 @@ struct SettingsView: View {
             if r.ok { r = runCLIResult(["settings", "set", "user_pronouns", p]) }
             DispatchQueue.main.async {
                 if r.ok { userNote = "Saved." } else { userError = r.err.isEmpty ? "That wasn't accepted." : r.err }
+                store.refresh()
+            }
+        }
+    }
+
+    private func saveSEC() {
+        secError = ""; secNote = ""
+        let v = secContact.trimmingCharacters(in: .whitespaces)
+        DispatchQueue.global().async {
+            let r = runCLIResult(["settings", "set", "sec_user_agent", v])
+            DispatchQueue.main.async {
+                if r.ok { secNote = v.isEmpty ? "Cleared." : "Saved." } else { secError = r.err.isEmpty ? "That wasn't accepted." : r.err }
                 store.refresh()
             }
         }
