@@ -19,7 +19,7 @@ Or skip Terminal: on the **Agents** tab, drop files on the strip at the top (or 
 ## Make it yours
 - **Models**: click the model under Bob's or Steve's name (like *Opus 5.5*) to pick another one, e.g. a cheaper one or one your Claude plan includes. It applies the next time they open. Also in Settings.
 - **Settings** (gear, top right): models, names, colors and notifications.
-- **Plugins** (top left): **Writing**, **Modeling**, **PowerPoint** and **AI Check** come added; click **Add** on any others you want. Writing, Modeling, PowerPoint and **Equity Research** each have a folder in your Context folder; drop a few samples of your own work in and click Learn. **Studying** (your classes by term, with study sessions) and **Recruiting** (your pipeline plus technical interview drills for the field you pick) get their own folders on your Desktop when you open them. Removing a plugin keeps your files.
+- **Plugins** (top left): **Writing**, **Modeling**, **Slides** and **AI Check** come added; click **Add** on any others you want. Writing, Modeling and Slides each have a folder in your Context folder; drop a few samples of your own work in and click Learn. **Studying** (your classes by term, with study sessions) and **Recruiting** (your pipeline plus technical interview drills for the field you pick) get their own folders on your Desktop when you open them, and so does **Reading list** (a note on each thing you read). Removing a plugin keeps your files.
 - **Anything else, just ask Steve** (click his row), for example:
   - "Have Workers use Haiku for proofreading."
   - "Add a plugin that shows my to-do list."

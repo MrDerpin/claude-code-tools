@@ -66,7 +66,7 @@ class WorkersPort(PluginTest):
             self.assertEqual(pbs[pid]["plugin"], owner, pid)
             self.assertTrue(os.path.isfile(os.path.join(self.home, "plugins", owner, "playbooks", pid, "PLAYBOOK.md")), pid)
         for pid in ("proofread", "fact-check", "source-research", "learn-style", "model-formatting", "deck-polish",
-                    "voice-pass", "writeup-formatting", "ramp-up", "data-extraction", "model-builder"):   # core (work plugins scrapped 2026-12-18)
+                    "voice-pass", "writeup-formatting", "data-extraction", "model-builder"):   # core (work plugins scrapped 2026-12-18)
             self.assertEqual(pbs[pid]["plugin"], "", pid)
 
     def test_every_plugin_worker_exists_and_every_plugin_is_available(self):
@@ -176,6 +176,19 @@ class AddedPlugins(PluginTest):
         self.assertTrue(all(ps[x]["added"] for x in ("ai-check", "writing", "modeling", "powerpoint")))
         self.assertFalse(any(ps[x]["added"] for x in ("reading", "studying", "recruiting")))
         self.assertFalse(os.path.exists(os.path.join(self.home, "Desktop", "Reading")))   # not added: no folder
+
+    def test_a_cut_plugin_still_on_an_old_list_is_ignored(self):
+        """2026-12-19: Equity Research, Coding and Inbox were cut. A config that still lists them loads with no warnings,
+        no folders or Workers for them, and the rest still work; removing one clears it from the list."""
+        self.config["plugins_added"] = ["equity-research", "coding", "inbox", "writing"]; self.write_config()
+        r = self.cli("plugins", "--json")
+        self.assertEqual(r.stderr, "")
+        self.assertEqual({p["id"] for p in json.loads(r.stdout) if p["added"]}, {"writing"})
+        self.assertEqual({e["kind"] for e in self.cli_json("examples", "--json")}, {"you", "writing"})
+        self.assertFalse(os.path.exists(os.path.join(self.home, "context", "equity-research")))
+        self.assertNotIn("email-drafter", {p["id"] for p in self.cli_json("json")["playbooks"]})
+        self.cli("plugins", "add", "modeling")
+        self.assertIn("modeling", json.loads(read_file(os.path.join(self.home, "config.json")))["plugins_added"])
 
     def test_unknown_plugin_is_refused(self):
         r = self.cli("plugins", "add", "nope", check=False)

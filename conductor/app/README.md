@@ -15,7 +15,7 @@ it reads `conductor json` and runs `conductor` commands for every button.
 | `UsageTab.swift` | Usage tab: tiles, charts, cost by plugin |
 | `ContextTab.swift` | Context tab: buckets with Learn, health badges |
 | `HistoryTab.swift` | History tab |
-| `Plugins.swift` | Plugins page, `PluginWindows` (one window per plugin), the work plugin window (Studying, Writing, Modeling, Equity Research, PowerPoint) |
+| `Plugins.swift` | Plugins page, `PluginWindows` (one window per plugin), the work plugin window (Studying, Writing, Modeling, Slides, Reading list) |
 | `PluginInstall.swift` | the Plugins page's sheets: Add from Link… (preview, then add) and Connectors… (status dots, Refresh) |
 | `Recruiting.swift` | Recruiting window: technical prep card + pipeline |
 | `AICheck.swift` | AI Check window |

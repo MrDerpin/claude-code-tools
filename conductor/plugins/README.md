@@ -15,7 +15,7 @@ A plugin plugs into core through ports. Every port is optional; core reads them 
 
 Playbooks Bob uses on their own (proofread, voice-pass, model-builder, model-formatting and the rest) live in core `playbooks/`; a plugin lists them in `workers` to show them.
 
-Shipped (2026-12-19, cut to eight): **Writing**, **Modeling**, **Slides** (id `powerpoint`; work: each brings its Context folder; their Workers' playbooks are in core `playbooks/`), **Studying**, **Recruiting** and **Reading list** (their own Desktop folders, no Context folder), **Morning Brief** and **AI Check** (launchers). Equity Research, Coding and Inbox were cut 2026-12-19 (in `~/Conductor Backups/plugin-trim-2026-12-19/`); Equity Research's Workers (ramp-up, source-research, fact-check, data-extraction) stay in core `playbooks/` for Bob.
+Shipped (2026-12-19, cut to eight): **Writing**, **Modeling**, **Slides** (id `powerpoint`; work: each brings its Context folder; their Workers' playbooks are in core `playbooks/`), **Studying**, **Recruiting** and **Reading list** (their own Desktop folders, no Context folder), **Morning Brief** and **AI Check** (launchers). Equity Research, Coding and Inbox were cut 2026-12-19 (in `~/Conductor Backups/plugin-trim-2026-12-19/`); Equity Research's general Workers (source-research, fact-check, data-extraction) stay in core `playbooks/` for Bob; its Ramp-up Analyst was cut too.
 
 Plugin packs (2026-12-18, installed, not added by default; each uses only the ports above; Language learning, Coding and Inbox were cut 2026-12-19): **Reading list** (`reading-summarizer`; own folder `reading_folder`, default `~/Desktop/Reading`, because its notes are output the user keeps, not examples to learn from). Tests: `tests/test_plugin_packs.py`.
 
