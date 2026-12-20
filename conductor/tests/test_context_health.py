@@ -1,6 +1,6 @@
 """Context health (2026-12-18): each context folder's state with one reason (empty, not learned, out of date, long,
 too many samples, ok), in `conductor json`'s examples rows and `conductor context health`, and the one-click relearn."""
-import os, time
+import json, os, time
 
 from helpers import ConductorTest
 
@@ -8,6 +8,8 @@ from helpers import ConductorTest
 class ContextHealth(ConductorTest):
     def setUp(self):
         super().setUp()
+        self.put(os.path.join(self.home, "plugins", "notes", "plugin.json"),   # a plain (learn: false) context folder
+                 json.dumps({"name": "Notes", "opens": "window", "view": "work", "buckets": ["notes"], "learn": False}))
         self.cli("examples")   # seeds the buckets (you/, the plugins' folders) with their READMEs
 
     def bucket(self, name):
@@ -29,7 +31,7 @@ class ContextHealth(ConductorTest):
         _, h = self.health()
         self.assertEqual(h["writing"]["health"], "empty")
         self.assertIn("Learn", h["writing"]["health_reason"])
-        self.assertEqual(h["inbox"]["health"], "empty")   # learn off: Add files, no Learn
+        self.assertEqual(h["notes"]["health"], "empty")   # learn off: Add files, no Learn
         self.assertFalse(h["writing"]["can_learn"])
 
     def test_samples_without_notes_are_not_learned_and_offer_learn(self):
@@ -79,10 +81,10 @@ class ContextHealth(ConductorTest):
         self.assertFalse(h["writing"]["can_learn"])   # pick the best ones first; Learn would read them all
 
     def test_plain_context_folders_are_only_ever_empty_or_ok(self):
-        for i in range(15): self.add("inbox", f"note {i}.md", age_days=200)
+        for i in range(15): self.add("notes", f"note {i}.md", age_days=200)
         self.add("you", "about me.md")
         _, h = self.health()
-        self.assertEqual(h["inbox"]["health"], "ok")
+        self.assertEqual(h["notes"]["health"], "ok")
         self.assertEqual(h["you"]["health"], "ok")
 
     def test_summary_counts_folders_needing_attention_apart_from_empty_ones(self):

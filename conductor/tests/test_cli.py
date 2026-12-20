@@ -1,5 +1,5 @@
 """The rest of the CLI: the dashboard's json feed, say, note, locks, settings, playbooks, plugins, context, dev."""
-import os, time
+import json, os, time
 from helpers import ConductorTest
 
 # Every top-level key the Swift app reads from `conductor json` (app/Sources/Model.swift, Store.refresh()).
@@ -150,7 +150,7 @@ class Playbooks(ConductorTest):
 class Plugins(ConductorTest):
     def test_installed_plugins_are_listed_with_availability(self):
         ps = {p["id"]: p for p in self.cli_json("plugins", "--json")}
-        for pid in ("ai-check", "morning-brief", "recruiting", "studying", "modeling", "writing", "equity-research", "powerpoint"):
+        for pid in ("ai-check", "morning-brief", "recruiting", "studying", "modeling", "writing", "powerpoint", "reading"):
             self.assertIn(pid, ps)   # the four work plugins came back 2026-12-18 as plugins you add
             self.assertTrue(ps[pid]["installed"]); self.assertTrue(ps[pid]["added"])   # no plugins_added key: all added
         self.assertEqual(ps["studying"]["worker_roles"], ["Study Coach"])
@@ -166,7 +166,7 @@ class Plugins(ConductorTest):
 class Context(ConductorTest):
     def test_examples_seeds_every_bucket_with_a_readme(self):
         st = {e["kind"]: e for e in self.cli_json("examples", "--json")}
-        for k in ("you", "writing", "modeling", "equity-research", "powerpoint"):
+        for k in ("you", "writing", "modeling", "powerpoint"):
             self.assertIn(k, st)
             self.assertTrue(os.path.exists(os.path.join(self.home, "context", k, "README.md")))
         self.assertEqual(st["modeling"]["state"], "empty")
@@ -352,23 +352,25 @@ class AuditMessages(ConductorTest):
     """2026-12-18 audit: plugin messages, needs setup, ids in any case, and small polish."""
 
     def test_plugins_list_shows_needs_setup_and_fits_long_names(self):
-        self.write_config(plugins_added=["studying", "recruiting", "equity-research"])
+        self.write_config(plugins_added=["studying", "recruiting", "morning-brief"])
         out = self.cli("plugins").stdout
         study = next(l for l in out.splitlines() if "Studying" in l)
         self.assertIn("needs setup (conductor plugins setup studying", study)
         self.assertIn("needs setup (conductor plugins setup recruiting", next(l for l in out.splitlines() if "Recruiting" in l))
-        er = next(l for l in out.splitlines() if "Equity Research" in l)
-        self.assertIn("Equity Research ", er)   # the column is wide enough for the longest name: a space after it
+        mb = next(l for l in out.splitlines() if "Morning Brief" in l)
+        self.assertIn("Morning Brief ", mb)   # the column is wide enough for the longest name: a space after it
         rows = {p["id"]: p for p in self.cli_json("plugins", "--json")}
-        self.assertTrue(rows["studying"]["needs_setup"]); self.assertNotIn("needs_setup", rows["equity-research"])
+        self.assertTrue(rows["studying"]["needs_setup"]); self.assertNotIn("needs_setup", rows["morning-brief"])
 
     def test_add_prints_setup_and_pairing_hints_and_ignores_case(self):
         self.write_config(plugins_added=[])
         out = self.cli("plugins", "add", "Studying").stdout
         self.assertIn("Added Studying.", out); self.assertIn("conductor plugins setup studying", out)
-        out = self.cli("plugins", "add", "inbox").stdout
-        self.assertIn("Inbox works best with Writing: conductor plugins add writing", out)
-        self.assertIn("Removed Inbox", self.cli("plugins", "remove", "INBOX").stdout)
+        self.put(os.path.join(self.home, "plugins", "mail", "plugin.json"),
+                 json.dumps({"name": "Mail", "opens": "window", "view": "work", "suggests": ["writing"]}))
+        out = self.cli("plugins", "add", "mail").stdout
+        self.assertIn("Mail works best with Writing: conductor plugins add writing", out)
+        self.assertIn("Removed Mail", self.cli("plugins", "remove", "MAIL").stdout)
         r = self.cli("plugins", "add", check=False)
         self.assertNotEqual(r.returncode, 0); self.assertIn("Usage: conductor plugins add <id>", r.stderr)
         self.cli("plugins", "setup", "Recruiting", "--track", "Consulting", "--folder", os.path.join(self.tmp, "Rec"))

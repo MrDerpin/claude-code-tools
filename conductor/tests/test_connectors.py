@@ -62,11 +62,12 @@ class ConnectorsCommandTest(ConductorTest):
     def test_not_checked_yet(self):
         self.assertIn("Not checked yet", self.cli("connectors").stdout)
         self.assertEqual(self.calls(), [])   # reading never runs claude
-        root = os.path.join(self.home, "plugins", "inbox")   # ships with "connectors": Gmail
+        root = os.path.join(self.home, "plugins", "mail")   # declares "connectors": Gmail
+        self.put(os.path.join(root, "plugin.json"), json.dumps({"name": "Mail", "opens": "window", "view": "work",
+                                                                "connectors": [{"name": "Gmail", "tools": [], "deny": ["*"]}]}))
         uses = {u["id"]: u for u in self.cli_json("connectors", "--json")["plugins"]}
-        self.assertEqual([c["status"] for c in uses["inbox"]["connectors"]], ["unknown"])
-        self.assertTrue(os.path.isdir(root))
-        row = next(x for x in self.cli_json("plugins", "--json") if x["id"] == "inbox")
+        self.assertEqual([c["status"] for c in uses["mail"]["connectors"]], ["unknown"])
+        row = next(x for x in self.cli_json("plugins", "--json") if x["id"] == "mail")
         self.assertEqual([c["status"] for c in row["connector_uses"]], ["unknown"])
 
     def test_refresh_caches_and_plain_reads_the_cache(self):
@@ -174,16 +175,15 @@ class ConnectorSafety(ConductorTest):
         self.assertEqual(argv[argv.index("--disallowedTools") + 1], "mcp__claude_ai_Gmail__*send*")
         self.assertIn("Connectors you can use: Gmail, Google Drive", argv[-1])
 
-    def test_inbox_never_preapproves_gmail(self):
+    def test_deny_all_never_preapproves_gmail(self):
         self.cli("connectors", "--refresh", env={"FAKE_MCP_LIST": GMAIL_ON})
-        self.write_config(plugins_added=["inbox"])
-        argv = self.spawn_argv("email-drafter")
+        self.plugin("mail", [{"name": "Gmail", "tools": [], "deny": ["*"]}], workers=["drafter"], own=("drafter",))
+        self.write_config(plugins_added=["mail"])
+        argv = self.spawn_argv("drafter")
         self.assertNotIn("--allowedTools", argv)
         # Workers run in auto permission mode, so "nothing pre-approved" isn't enough: every Gmail tool is taken away
         self.assertEqual(argv[argv.index("--disallowedTools") + 1], "mcp__claude_ai_Gmail__*")
         self.assertNotIn("Connectors you can use", argv[-1])
-        mail = self.text(os.path.join(self.home, "plugins", "inbox", "playbooks", "email-drafter", "PLAYBOOK.md"))
-        self.assertIn("approval", mail)
 
     def test_link_plugin_connectors_reach_only_its_own_workers(self):
         self.cli("connectors", "--refresh", env={"FAKE_MCP_LIST": GMAIL_ON})

@@ -1,12 +1,10 @@
-"""The plugin packs (Coding, Inbox, Reading list): each loads through the ports with no warnings,
+"""The plugin packs (Reading list; Coding and Inbox were cut 2026-12-19): each loads through the ports with no warnings,
 brings its Workers and context folder only once added, spawns with a proper brief, and deleting it breaks nothing."""
 import json, os, shutil
 from helpers import REPO, read_file
 from test_plugins import PluginTest
 
 PACKS = {   # id: (workers, context buckets)
-    "coding": (["pr-review", "test-writer"], ["coding"]),
-    "inbox": (["email-drafter"], ["inbox"]),
     "reading": (["reading-summarizer"], []),
 }
 
@@ -62,9 +60,6 @@ class Shipped(PackTest):
         for pid in PACKS:
             m = json.loads(read_file(os.path.join(REPO, "plugins", pid, "plugin.json")))
             self.assertIn(m["section"], sections); self.assertIn(pid, cat)
-        inbox = json.loads(read_file(os.path.join(REPO, "plugins", "inbox", "plugin.json")))
-        self.assertEqual(inbox["connectors"], [{"name": "Gmail", "tools": [], "deny": ["*"]}])   # never pre-approved, always denied
-        self.assertTrue(any("Never sends" in x for x in inbox["permissions"]), inbox["permissions"])
         reading = json.loads(read_file(os.path.join(REPO, "plugins", "reading", "plugin.json")))
         self.assertEqual((reading["folder_config"], reading["folder_default"]), ("reading_folder", "~/Desktop/Reading"))
 
@@ -81,12 +76,6 @@ class Shipped(PackTest):
                 self.assertLess(len(text.splitlines()), 60, w)
                 if owner: self.assertNotIn(owner, text, w)
 
-    def test_pr_review_and_inbox_forbid_the_dangerous_actions(self):
-        pr = read_file(os.path.join(REPO, "plugins", "coding", "playbooks", "pr-review", "PLAYBOOK.md"))
-        self.assertIn("Read-only", pr); self.assertIn("Never edit a file", pr)
-        mail = read_file(os.path.join(REPO, "plugins", "inbox", "playbooks", "email-drafter", "PLAYBOOK.md"))
-        self.assertIn("Never send", mail)
-
 
 class WhenAdded(PackTest):
     def test_workers_only_once_added(self):
@@ -102,10 +91,7 @@ class WhenAdded(PackTest):
         self.assertEqual({e["kind"] for e in self.cli_json("examples", "--json")}, {"you"})
         for pid in PACKS: self.cli("plugins", "add", pid)
         st = {e["kind"]: e for e in self.cli_json("examples", "--json")}
-        self.assertEqual({"you", "coding", "inbox"}, set(st))
-        self.assertTrue(st["coding"]["learn"])
-        self.assertFalse(st["inbox"]["learn"])
-        self.assertTrue(os.path.isfile(os.path.join(self.home, "context", "coding", "README.md")))
+        self.assertEqual({"you"}, set(st))
         self.assertFalse(os.path.exists(os.path.join(self.home, "context", "reading")))   # Reading uses its own folder
 
     def test_every_worker_spawns_with_a_brief(self):
@@ -123,7 +109,7 @@ class WhenAdded(PackTest):
         self.assertIn("pdf_text.py", prompt)
 
     def test_other_packs_load_no_skills(self):
-        for pid, w in (("coding", "pr-review"), ("inbox", "email-drafter"), ("reading", "reading-summarizer")):
+        for pid, w in (("reading", "reading-summarizer"),):
             self.cli("plugins", "add", pid)
             argv, _ = self.spawn(w)
             self.assertNotIn("--plugin-dir", argv, pid)

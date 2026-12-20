@@ -24,22 +24,6 @@
       "about": "Study guides and practice from your classwork, organized by term, class and file type."
     },
     {
-      "id": "coding",
-      "name": "Coding",
-      "icon": "chevron.left.forwardslash.chevron.right",
-      "section": "professional",
-      "order": 5,
-      "about": "Reviews a branch or diff and writes tests for code you point it at."
-    },
-    {
-      "id": "inbox",
-      "name": "Inbox",
-      "icon": "envelope",
-      "section": "professional",
-      "order": 6,
-      "about": "Drafts replies and emails in your voice. Never sends anything."
-    },
-    {
       "id": "reading",
       "name": "Reading list",
       "icon": "books.vertical",

@@ -1,4 +1,4 @@
-# PowerPoint
+# Slides
 
 Use for: Decks or tear sheets whose look you want matched. Used by the Deck Polisher. 1–2 files.
 

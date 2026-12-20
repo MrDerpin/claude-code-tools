@@ -111,8 +111,7 @@ class ContextPort(PluginTest):
 
     def test_real_buckets_come_from_their_plugins(self):
         st = {e["kind"]: e for e in self.cli_json("examples", "--json")}
-        self.assertEqual(list(st), ["you", "modeling", "writing", "equity-research", "powerpoint",
-                                   "coding", "inbox"])   # the packs count as added on a config without plugins_added
+        self.assertEqual(list(st), ["you", "modeling", "writing", "powerpoint"])   # all count as added without plugins_added
         for k in st: self.assertFalse(st[k]["custom"], k)
         self.assertEqual(st["modeling"]["title"], "Modeling")
         self.assertTrue(st["modeling"]["learn"])
@@ -141,10 +140,11 @@ class AddedPlugins(PluginTest):
         self.assertEqual(readme, read_file(os.path.join(self.home, "plugins", "writing", "context-template", "writing", "README.md")))
         self.assertIn("writing", json.loads(read_file(os.path.join(self.home, "config.json")))["plugins_added"])
 
-    def test_equity_research_alone_gets_modelings_readme(self):
-        self.fresh(); self.cli("plugins", "add", "equity-research")
+    def test_a_plugin_listing_anothers_bucket_gets_its_readme(self):
+        self.make_plugin("research", {"buckets": ["research", "modeling"]})
+        self.fresh(); self.cli("plugins", "add", "research")
         st = {e["kind"]: e for e in self.cli_json("examples", "--json")}
-        self.assertEqual(set(st), {"you", "equity-research", "modeling"})
+        self.assertEqual(set(st), {"you", "research", "modeling"})
         self.assertEqual(st["modeling"]["title"], "Modeling")
 
     def test_plugin_workers_only_when_added(self):
@@ -174,8 +174,8 @@ class AddedPlugins(PluginTest):
         self.assertEqual({e["kind"] for e in self.cli_json("examples", "--json")}, {"you", "writing", "modeling", "powerpoint"})
         ps = {p["id"]: p for p in self.cli_json("plugins", "--json")}
         self.assertTrue(all(ps[x]["added"] for x in ("ai-check", "writing", "modeling", "powerpoint")))
-        self.assertFalse(any(ps[x]["added"] for x in ("equity-research", "studying", "recruiting")))
-        self.assertFalse(os.path.exists(os.path.join(self.home, "context", "equity-research")))   # not added: no folder
+        self.assertFalse(any(ps[x]["added"] for x in ("reading", "studying", "recruiting")))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "Desktop", "Reading")))   # not added: no folder
 
     def test_unknown_plugin_is_refused(self):
         r = self.cli("plugins", "add", "nope", check=False)

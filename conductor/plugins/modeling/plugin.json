@@ -12,5 +12,5 @@
     "model-builder",
     "model-formatting"
   ],
-  "about": "Fills and formats Excel models from your own template. Drop your template and 1–2 of your models into its context and click Learn. The Model Builder types in numbers from filings or SEC data, each one sourced, and never touches a formula; the Model Formatter sets colors. Works with Equity Research."
+  "about": "Fills and formats Excel models from your own template. Drop your template and 1–2 of your models into its context and click Learn. The Model Builder types in numbers from filings or SEC data, each one sourced, and never touches a formula; the Model Formatter sets colors."
 }

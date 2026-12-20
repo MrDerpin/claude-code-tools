@@ -1,7 +1,7 @@
 {
   "opens": "window",
   "view": "work",
-  "name": "PowerPoint",
+  "name": "Slides",
   "icon": "rectangle.on.rectangle",
   "section": "professional",
   "order": 4,

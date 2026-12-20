@@ -128,10 +128,10 @@ class AuditFixes(ByPlugin):
 
     def test_removed_plugins_own_workers_keep_their_plugin(self):
         self.write_config(plugins_added=["writing"])   # Studying isn't added any more
-        self.history(self.hrow("w1", "study", 1.0), self.hrow("w2", "email-drafter", 0.5))
+        self.history(self.hrow("w1", "study", 1.0), self.hrow("w2", "reading-summarizer", 0.5))
         _, g = self.groups()
         self.assertEqual((g["studying"]["name"], g["studying"]["workers"]), ("Studying", 1))
-        self.assertEqual(g["inbox"]["name"], "Inbox")
+        self.assertEqual(g["reading"]["name"], "Reading list")
         self.assertNotIn("core", g)
 
     def test_recap_savings_count_workers_only(self):

@@ -54,7 +54,7 @@ def _clean(m, pid):
 
 def added_ids():
     """The plugins the user added (config.json "plugins_added"), or None when the key is missing: then every installed
-    plugin counts as added (setups from before 2026-12-18). A new install starts with AI Check, Writing, Modeling and PowerPoint (config.example.json)."""
+    plugin counts as added (setups from before 2026-12-18). A new install starts with AI Check, Writing, Modeling and Slides (config.example.json)."""
     v = cfg().get("plugins_added")
     return {x for x in v if isinstance(x, str)} if isinstance(v, list) else None
 
@@ -114,8 +114,8 @@ def playbook_dirs():
 # ---- context port ----
 def buckets():
     """Context buckets the added plugins want, in display order (General plugins' last): [{bucket, plugin, template, learn}].
-    A bucket's README template comes from the plugin whose context-template/ has it, added or not, so Equity Research
-    (which also lists Modeling's bucket) gets Modeling's README even when Modeling itself isn't added."""
+    A bucket's README template comes from the plugin whose context-template/ has it, added or not, so a plugin that
+    also lists another plugin's bucket gets that README even when the other plugin isn't added."""
     owners = {}
     for p in installed():
         tdir = os.path.join(p["dir"], "context-template")

@@ -226,7 +226,7 @@ struct QuickStartView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if first {
-                Text("Workers match your style best when they've seen your work: drop a few samples of your own work into a folder in the Context folder (Writing, Modeling, PowerPoint), then click Learn on the Context tab.")
+                Text("Workers match your style best when they've seen your work: drop a few samples of your own work into a folder in the Context folder (Writing, Modeling, Slides), then click Learn on the Context tab.")
                     .font(.caption).foregroundColor(.secondary)
             }
             HStack {
