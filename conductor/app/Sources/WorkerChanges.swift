@@ -184,7 +184,7 @@ struct WorkerChangesView: View {
                 }
                 Button("Accept") { if confirm("Keep \(wid)'s version of \(f.name)?", "The saved original is deleted, so this can't be undone.", "Keep") { run(["accept", wid, f.id]) } }.disabled(busy || data?.running == true)
                     .help("Keep \(wid)'s version and delete the saved original")
-                if f.exists { Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: f.id)) } }
+                if f.exists { Button("Open") { openChanged(f.id) } }
             }
             .controlSize(.small)
             Text(f.summary).font(.caption).foregroundColor(.secondary)
@@ -275,5 +275,20 @@ struct DiffText: View {
             }
         }
         .textSelection(.enabled)
+    }
+}
+
+
+/// Open a file a Worker changed, but never run it (security audit, 2026-12-20): a Worker misled by a document could
+/// make an .app, .command or script, and files made on this Mac carry no quarantine flag. Those are shown in Finder.
+func openChanged(_ path: String) {
+    let url = URL(fileURLWithPath: path)
+    let runnable: Set<String> = ["app", "command", "tool", "sh", "zsh", "bash", "py", "rb", "pl", "scpt", "scptd", "applescript",
+                                 "workflow", "action", "terminal", "pkg", "mpkg", "dmg", "jar", "webloc", "inetloc", "fileloc", "url"]
+    let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
+    if isDir || runnable.contains(url.pathExtension.lowercased()) || FileManager.default.isExecutableFile(atPath: path) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    } else {
+        NSWorkspace.shared.open(url)
     }
 }

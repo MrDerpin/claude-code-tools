@@ -35,7 +35,7 @@ class PluginTest(ConductorTest):
         n = len(self.calls("claude"))
         self.cli("spawn", playbook, task, env={"FAKE_CLAUDE_SLEEP": "20"})
         call = self.wait_for(lambda: self.calls("claude")[n:])[0]
-        return call["argv"], call["argv"][call["argv"].index("-p") + 1]
+        return call["argv"], call["argv"][call["argv"].index("-p") + 2]   # -p, then -- (end of options), then the message
 
 
 class WorkersPort(PluginTest):

@@ -85,7 +85,7 @@ class Snapshots(ConductorTest):
         self.assertTrue(files["added.md"]["summary"].startswith("new file"))
         self.assertIn("memo.md: changed", self.cli("changes", "w3").stdout.replace(os.path.realpath(self.tmp) + "/", "").replace(self.tmp + "/", ""))
         # still running: refused without --force
-        w = self.read("workers", "w3"); w["pid"] = os.getpid(); self.write("workers", "w3", w)
+        w = self.read("workers", "w3"); w["pid"] = self.live_pid(); self.write("workers", "w3", w)
         r = self.cli("revert", "w3", check=False)
         self.assertNotEqual(r.returncode, 0); self.assertIn("still running", r.stderr)
         self.finish()
@@ -244,7 +244,7 @@ class SnapshotSafety(Snapshots):
 
     def test_accept_is_refused_while_running(self):
         self.edit(self.doc); self.put(self.doc, "changed\n")
-        w = self.read("workers", "w3"); w["pid"] = os.getpid(); self.write("workers", "w3", w)
+        w = self.read("workers", "w3"); w["pid"] = self.live_pid(); self.write("workers", "w3", w)
         r = self.cli("accept", "w3", check=False)
         self.assertNotEqual(r.returncode, 0); self.assertIn("still running", r.stderr)
         self.assertIn("Kept w3's edits to 1 file.", self.cli("accept", "w3", "--force").stdout)

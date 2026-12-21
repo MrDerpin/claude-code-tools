@@ -20,6 +20,7 @@ nowhere else). Without it, --segments stops and says so; the other options send 
 """
 import datetime, json, os, re, sys, tempfile, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
+MAX_RESPONSE = 200 * 2**20   # bytes; the biggest XBRL instances are tens of MB (security audit, 2026-12-20)
 
 FIXTURES = os.environ.get("EDGAR_FIXTURE_DIR")   # tests: saved answers instead of the network
 
@@ -58,7 +59,8 @@ def fetch(url, fixture, binary=False):
         return data if binary else json.loads(data.decode("utf-8"))
     req = urllib.request.Request(url, headers={"User-Agent": agent(), "Accept-Encoding": "identity"})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r: data = r.read()
+        with urllib.request.urlopen(req, timeout=60) as r: data = r.read(MAX_RESPONSE + 1)
+        if len(data) > MAX_RESPONSE: sys.exit(f"SEC EDGAR sent more than {MAX_RESPONSE // 2**20} MB for {url.split('?')[0]}; stopped.")
     except urllib.error.HTTPError as e:
         if e.code == 404: return None
         sys.exit(f"SEC EDGAR answered {e.code} for {url.split('?')[0]}. Try again in a minute" + (
@@ -152,9 +154,14 @@ def humanize(member):
     return re.sub(r"(Segment)?Member$", "", m) or m
 
 
+def _has_dtd(xml):
+    """A DOCTYPE or ENTITY anywhere (a long comment could push one past the first 4 KB): XBRL never has one."""
+    return re.search(rb"<!(?i:doctype|entity)", xml) is not None
+
+
 def parse_instance(xml):
     """[(concept, axis, member qname, start, end, value, unit)] for facts broken out by exactly one dimension."""
-    if b"<!DOCTYPE" in xml[:4096] or b"<!ENTITY" in xml[:4096]: return []   # XBRL never needs one; refuse entity tricks
+    if _has_dtd(xml): return []   # XBRL never needs one; refuse entity tricks
     try: root = ET.fromstring(xml)
     except ET.ParseError: return []
     ctx = {}
@@ -180,6 +187,7 @@ def parse_instance(xml):
 
 def parse_labels(xml):
     """{member local name: label} from a filing's label linkbase (the terse label if there is one)."""
+    if _has_dtd(xml): return {}
     try: root = ET.fromstring(xml)
     except ET.ParseError: return {}
     out = {}

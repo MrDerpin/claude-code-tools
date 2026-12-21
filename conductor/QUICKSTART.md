@@ -13,7 +13,7 @@ Or skip Terminal: on the **Agents** tab, drop files on the strip at the top (or 
 ## The tabs
 - **Agents**: what Bob, Steve and each Worker are doing. Click a status to jump to its window.
 - **Usage**: how much of your Claude plan you've used.
-- **Context**: your preferences plus samples of your own work, so Claude matches your style. The files live in the **Context** folder on your Desktop: You, Writing, Modeling and PowerPoint are there from the start, and each plugin you add brings its own folder.
+- **Context**: your preferences plus samples of your own work, so Claude matches your style. The files live in the **Context** folder on your Desktop: You, Writing, Modeling and Slides (its folder is named `powerpoint`) are there from the start, and each plugin you add brings its own folder.
 - **History**: every job so far. Click a row for details.
 
 ## Make it yours

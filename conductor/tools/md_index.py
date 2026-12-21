@@ -59,7 +59,8 @@ def main(argv):
     idx = index(folder, depth); text = render(folder, idx)
     if "--out" in argv:
         out = os.path.abspath(os.path.expanduser(opt("--out")))
-        with open(out, "w", encoding="utf-8") as f: f.write(text + "\n")
+        if os.path.lexists(out): sys.exit(f"{out} already exists; --out never replaces a file. Pick a new name.")
+        with open(out, "x", encoding="utf-8") as f: f.write(text + "\n")
         print(f"Wrote {out} ({sum(len(h) for _, h in idx)} headings from {len(idx)} files).")
     else:
         print(text)

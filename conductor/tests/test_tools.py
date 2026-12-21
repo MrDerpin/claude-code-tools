@@ -1,13 +1,17 @@
 """The scripts in tools/: each one on a small file made here (never a real one), the quotes math offline, and the wiring:
 a playbook's `tools:` header lists those scripts in its Workers' brief, and `conductor tools` lists core and plugin tools.
 Tests that need python-docx, python-pptx or PyMuPDF skip when the library isn't installed."""
-import importlib.util, json, os, subprocess, sys, unittest, datetime
+import importlib, importlib.util, json, os, subprocess, sys, unittest, datetime
 from helpers import ConductorTest, REPO, read_file
 
 TOOLS = os.path.join(REPO, "tools")
 
 
-def has(mod): return importlib.util.find_spec(mod) is not None
+def has(mod):
+    """True only if the library imports: python-pptx can be installed while its lxml dependency isn't."""
+    if importlib.util.find_spec(mod) is None: return False
+    try: importlib.import_module(mod); return True
+    except Exception: return False
 
 
 class ToolRun(ConductorTest):
@@ -417,7 +421,7 @@ class Wiring(ConductorTest):
         n = len(self.calls("claude"))
         self.cli("spawn", playbook, "job", env={"FAKE_CLAUDE_SLEEP": "20"})
         call = self.wait_for(lambda: self.calls("claude")[n:])[0]
-        return call["argv"][call["argv"].index("-p") + 1]
+        return call["argv"][call["argv"].index("-p") + 2]   # -p, then -- (end of options), then the message
 
     def test_playbook_tools_header_lists_those_scripts_only(self):
         prompt = self.spawn("proofread")

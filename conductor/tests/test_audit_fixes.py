@@ -53,7 +53,7 @@ class ForceFlag(ConductorTest):
         self.write("workers", "w1", {**w, "status": "done", "pid": None, "session_id": "s-w1"})
         self.cli("tell", "w1", "one more thing", "--force", env={"FAKE_CLAUDE_SLEEP": "20"})
         resumed = self.wait_for(lambda: [c for c in self.calls("claude") if "--resume" in c["argv"]])
-        msg = resumed[0]["argv"][resumed[0]["argv"].index("-p") + 1]
+        msg = resumed[0]["argv"][resumed[0]["argv"].index("-p") + 2]   # -p, then -- (end of options), then the message
         self.assertTrue(msg.startswith("one more thing\n"))
         self.assertNotIn("--force", msg)
 

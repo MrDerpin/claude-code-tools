@@ -5,7 +5,7 @@
 Cite it as "Yahoo Finance, <date/time>". There's no free forward EBITDA consensus, so no EV/EBITDA. Network errors
 are reported per ticker; nothing is written.
 """
-import datetime, http.cookiejar, json, sys, time, urllib.request
+import datetime, http.cookiejar, json, re, sys, time, urllib.parse, urllib.request
 
 UA = {"User-Agent": "Mozilla/5.0"}
 
@@ -25,6 +25,8 @@ class Yahoo:
         self.crumb = self.get("https://query2.finance.yahoo.com/v1/test/getcrumb").strip()
 
     def fetch(self, sym):
+        if not re.fullmatch(r"[A-Z0-9.^=-]{1,15}", sym.upper()): raise ValueError(f"not a ticker: {sym!r}")
+        sym = urllib.parse.quote(sym, safe=".^=-")
         chart = json.loads(self.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=1d&interval=1d"))
         qs = json.loads(self.get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{sym}"
                                  f"?modules=financialData,earningsTrend,defaultKeyStatistics&crumb={self.crumb}"))

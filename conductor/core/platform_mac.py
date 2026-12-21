@@ -51,7 +51,7 @@ def launch_script(name, cwd, env, args, title):
     lines += [f"printf '\\e]0;%s\\a' {shlex.quote(title)}", "exec claude " + " ".join(shlex.quote(a) for a in args)]
     path = os.path.join(d("run"), name + ".sh")
     with open(path, "w") as f: f.write("\n".join(lines) + "\n")
-    os.chmod(path, 0o755)
+    os.chmod(path, 0o700)
     return path
 
 def stop_process(pid, group=False):
@@ -95,8 +95,16 @@ def focus_tty(pid):
                   'return "no"', "end run"], tty)
     return out == "ok"
 
+def one_typed_line(text):
+    """Text safe to type into a Claude Code prompt: printable characters only, never a leading ! / or #."""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(text)).strip()
+    return "Message: " + text if text[:1] in ("!", "/", "#") else text
+
 def type_into_terminal(pid, text):
-    """Type one line into the Terminal tab running this process (wakes the idle main agent or Steve)."""
+    """Type one line into the Terminal tab running this process (wakes the idle main agent or Steve). Control characters
+    (a carriage return would be Enter) become spaces, and the line never starts with ! (shell mode), / (a slash
+    command) or # in Claude Code's prompt."""
+    text = one_typed_line(text)
     try:
         tty = subprocess.run(["ps", "-o", "tty=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
         if not tty or tty == "??": return False

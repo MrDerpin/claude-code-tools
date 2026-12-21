@@ -248,10 +248,7 @@ def claude_code_parts(root):
     for sk in sorted(os.listdir(sdir)) if os.path.isdir(sdir) else []:
         sp = os.path.join(sdir, sk, "SKILL.md")
         if not os.path.isfile(sp): continue
-        with open(sp, encoding="utf-8", errors="replace") as f: text = f.read(65536)
-        fm = re.match(r"---\s*\n(.*?)\n---", text, re.S)
-        for key in sorted({k.lower() for k in re.findall(r"^([A-Za-z_-]+)\s*:", fm.group(1) if fm else "", re.M)} & set(SKILL_KEYS)):
-            problems.append(f"Its skill {sk} sets \"{key}\" ({SKILL_KEYS[key]}). Skills from a link can't.")
+        problems += [f"Its skill {sk}: {why}" for why in _skill_frontmatter_problems(sp)]
     cp = os.path.join(root, ".claude-plugin", "plugin.json")
     if os.path.isfile(cp):
         try:
@@ -264,6 +261,34 @@ def claude_code_parts(root):
             if extra: warnings.append(f".claude-plugin/plugin.json has {', '.join(extra)}; only its name, description and version are kept.")
     return problems, warnings
 
+
+
+# Top-level SKILL.md keys a skill from a link may set (security audit, 2026-12-20). An allowlist, not a blocklist:
+# the old check (a regex for hooks/allowed-tools in the first 64 KB) missed a quoted key ("hooks": ...), a YAML merge
+# key (<<: *anchor) and front matter longer than 64 KB. Every line at column 0 must now be one of these keys, a
+# comment or blank; nested lines can only belong to them.
+SKILL_SAFE_KEYS = {"name", "description", "license", "version", "metadata", "when_to_use", "argument-hint"}
+
+def _skill_frontmatter_problems(path):
+    with open(path, "rb") as f: raw = f.read()
+    if raw.startswith(b"\xef\xbb\xbf"): return ["its SKILL.md starts with a byte-order mark, which hides its settings from this check."]
+    text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    if not text.startswith("---"):
+        return ["its SKILL.md has settings that don't start on the first line."] if text.lstrip().startswith("---") else []
+    lines = text.split("\n")
+    if lines[0].strip() != "---": return ["its SKILL.md's first line must be just ---."]
+    try: end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    except StopIteration: return ["its SKILL.md's settings block never closes (no second ---)."]
+    out = []
+    for ln in lines[1:end]:
+        if not ln.strip() or ln.startswith((" ", "\t")) or ln.lstrip().startswith("#"): continue
+        m = re.match(r"([A-Za-z_-]+)\s*:", ln)
+        key = m.group(1).lower() if m else None
+        if key in SKILL_KEYS: out.append(f"it sets \"{key}\" ({SKILL_KEYS[key]}). Skills from a link can't.")
+        elif key not in SKILL_SAFE_KEYS:
+            out.append(f"its SKILL.md settings have \"{ln.strip()[:40]}\"; a skill from a link can only set "
+                       + ", ".join(sorted(SKILL_SAFE_KEYS)) + ".")
+    return out
 
 def _claude_manifest(root, pid):
     """Write .claude-plugin/plugin.json with only name (the plugin id), description and version, then check it."""
@@ -385,7 +410,7 @@ def describe(root, info):
         lic = any(os.path.isfile(os.path.join(sdir, n, x)) for x in LICENSES) or root_license
         sk.append(f"{n} ({'license included' if lic else 'no license'})")
         if not lic: out["warnings"].append(f"The skill {n} has no LICENSE, so you can't tell whether you're allowed to use or share it.")
-    if sk: summary.append({"kind": "skills", "title": "Skills", "items": sk})   # install writes its .claude-plugin/plugin.json
+    if sk: summary.append({"kind": "skills", "title": "Skills (they load into Bob's own session too, not just its Workers')", "items": sk})   # install writes its .claude-plugin/plugin.json
     for n in m.get("skills", []):
         if not os.path.isfile(os.path.join(sdir, n, "SKILL.md")) and not os.path.isfile(os.path.expanduser(f"~/.claude/skills/{n}/SKILL.md")):
             out["warnings"].append(f"It uses the skill {n}, which isn't included and you don't have.")

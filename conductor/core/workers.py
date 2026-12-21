@@ -98,11 +98,13 @@ def do_spawn(spec):
          "summary": "", "progress": "", "parent": parent, "skills_off": skills_off,
          "plugin_dir": skill_dir, "suggest_only": suggest}
     save_worker(w)
-    snap_warnings = snapshot_files(wid, files, cwd)   # keep the originals: Bash and scripts can change them where the hook can't see
+    # keep the originals: Bash and scripts can change them where the hook can't see. A suggestions-only Worker has no
+    # files in scope but still has Bash, so the files it was handed are kept too, and Changes can put them back (2026-12-20 audit).
+    snap_warnings = snapshot_files(wid, files or list(spec.get("snapshot") or []), cwd)
     if headless:
-        w["pid"] = run_headless(wid, cwd, env, base + ["-p", prompt])
+        w["pid"] = run_headless(wid, cwd, env, base + ["-p", "--", prompt])
     else:
-        script = launch_script(wid, cwd, env, base + ["-n", title, prompt], title)
+        script = launch_script(wid, cwd, env, base + ["-n", title, "--", prompt], title)
         w["window_id"] = open_terminal(script, activate=False)
     save_worker(w)
     log_event("spawn", f"{wid} ({w['role']}, {model_label(model)}): {task[:140]}", wid, w["color"])

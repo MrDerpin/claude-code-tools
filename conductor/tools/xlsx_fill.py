@@ -106,8 +106,8 @@ def quick_way(src, dst, fills, openpyxl):
 
 def _sheet_parts(z, etree):
     """{sheet name: its part in the zip, like xl/worksheets/sheet1.xml}."""
-    wbx = etree.fromstring(z.read("xl/workbook.xml"))
-    rels = etree.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+    wbx = etree.fromstring(z.read("xl/workbook.xml"), etree.XMLParser(resolve_entities=False, no_network=True))
+    rels = etree.fromstring(z.read("xl/_rels/workbook.xml.rels"), etree.XMLParser(resolve_entities=False, no_network=True))
     target = {r.get("Id"): r.get("Target") for r in rels}
     out = {}
     for s in wbx.find(f"{{{NS}}}sheets"):
@@ -168,12 +168,12 @@ def careful_way(src, dst, fills, etree):
         for sheet, fs in by_sheet.items():
             part = parts.get(sheet)
             if not part or part not in z.namelist(): sys.exit(f"couldn't find {sheet}'s cells inside the file.")
-            root = etree.fromstring(z.read(part))
+            root = etree.fromstring(z.read(part), etree.XMLParser(resolve_entities=False, no_network=True))
             sd = root.find(f"{{{NS}}}sheetData")
             for f in fs: _set_cell(sd, f["cell"], f["value"], etree)
             _grow_dimension(root, [f["cell"] for f in fs])
             changed[part] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
-        wbx = etree.fromstring(z.read("xl/workbook.xml"))
+        wbx = etree.fromstring(z.read("xl/workbook.xml"), etree.XMLParser(resolve_entities=False, no_network=True))
         calc = wbx.find(f"{{{NS}}}calcPr")
         if calc is None:
             calc = etree.Element(f"{{{NS}}}calcPr")

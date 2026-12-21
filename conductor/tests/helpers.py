@@ -90,6 +90,13 @@ class ConductorTest(unittest.TestCase):
             except Exception: pass
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def live_pid(self):
+        """A live process that isn't this test or an ancestor of the CLI it runs: since the 2026-12-20 audit a Worker
+        whose pid is above a command makes that command a Worker's, so the test's own pid can't stand in for one."""
+        p = subprocess.Popen(["sleep", "120"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        return p.pid
+
     # ---- running the real code ----
     def cli(self, *args, env=None, check=True):
         r = subprocess.run([sys.executable, CLI, *args], capture_output=True, text=True, timeout=60,

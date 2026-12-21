@@ -71,13 +71,7 @@ Other things to say: "morning brief" (Claude reads you today's), "weekly recap n
 ## Changelog
 - **1.10** (2026-12-03): Everyday defaults (weather, top news, your interests; markets optional; brief at 7 AM on Sonnet; breaking-news checks off by default). Weekly Recap (Saturday 2 PM) and Monthly Recap (the 1st, 12 PM) replace the weekly edition. Shorter guide.
 - **1.9** (2026-12-01): Time zones: brief and checks run in your chosen time zone (default Eastern) even when the Mac changes zones; setup asks for it
-- **1.8** (2026-11-24): Research Agent: CRA 2.10
-- **1.7** (2026-11-24): Research Agent: CRA 2.9
-- **1.6** (2026-11-24): Research Agent: CRA 2.8
-- **1.5** (2026-11-24): Research Agent: CRA 2.7
-- **1.4** (2026-11-24): Research Agent: CRA 2.6
-- **1.3** (2026-11-24): Research Agent: CRA 2.5
-- **1.2** (2026-11-24): Research Agent: CRA 2.4 (coverage sector reorg)
+- **1.2–1.8** (2026-11-24): internal updates
 - **1.1** (2026-11-23): Optional WEEKLY_EDITION_TIME: run the weekly edition later (e.g. 11:00) with no follow-up checks that day.
 - **1.0** (2026-11-23): First version: daily brief, follow-up checks 7–10 AM, Brief Notifier (click opens the brief in VS Code), About Me import.
 

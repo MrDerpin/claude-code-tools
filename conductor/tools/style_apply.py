@@ -196,7 +196,7 @@ def apply_xlsx(path, sect, plan):
     usual = {k: se.top(v)[0] for k, v in sizes.items()}
     with zipfile.ZipFile(path) as z:
         if "xl/styles.xml" not in z.namelist(): return None
-        root = etree.fromstring(z.read("xl/styles.xml"))
+        root = etree.fromstring(z.read("xl/styles.xml"), etree.XMLParser(resolve_entities=False, no_network=True))
     changed = False
     for i, el in enumerate(root.iterfind(f"{X}fonts/{X}font")):
         name, bold = fonts[i][0], fonts[i][2]
@@ -224,10 +224,17 @@ def apply_xlsx(path, sect, plan):
 
 
 def write_xlsx_copy(src, dst, styles):
-    with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst + ".tmp", "w") as zo:
-        for info in zi.infolist():
-            zo.writestr(info, styles if info.filename == "xl/styles.xml" else zi.read(info.filename))
-    os.replace(dst + ".tmp", dst)
+    import tempfile   # a fresh temp file next to dst (O_EXCL), never a fixed name a symlink could sit on (2026-12-20 audit)
+    fd, tmp = tempfile.mkstemp(prefix=".style_apply-", suffix=".xlsx", dir=os.path.dirname(os.path.abspath(dst)))
+    try:
+        with os.fdopen(fd, "wb") as fh, zipfile.ZipFile(src) as zi, zipfile.ZipFile(fh, "w") as zo:
+            for info in zi.infolist():
+                zo.writestr(info, styles if info.filename == "xl/styles.xml" else zi.read(info.filename))
+        os.replace(tmp, dst)
+    except BaseException:
+        try: os.remove(tmp)
+        except OSError: pass
+        raise
 
 
 # ---------- command ----------

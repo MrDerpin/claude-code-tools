@@ -4,7 +4,7 @@ The Conductor backend, as a Python package (standard library only). `bin/conduct
 `core/cli.py`. Agents, the hook and the dashboard all go through `conductor`; nothing imports `core` from outside it
 except that launcher.
 
-Built out in stages (design: `steve/plans/2026-12-17-backend-rebuild-design.md`).
+Built out in stages (December 2026 backend rebuild).
 
 | Module | Job | Imports from |
 |---|---|---|

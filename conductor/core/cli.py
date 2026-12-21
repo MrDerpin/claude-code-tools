@@ -36,7 +36,7 @@ def _main_launch(first=None):
     model, name = main_model(), MN()
     env = {"CONDUCTOR_ROLE": "main", "CONDUCTOR_RANK": 0, "CONDUCTOR_HOME": HOME, "CONDUCTOR_NAME": name}
     args = (["--model", model, "-n", name, "--append-system-prompt-file", os.path.join(HOME, "CONDUCTOR.md")]
-            + [a for sd in skill_dirs() for a in ("--plugin-dir", sd)] + ([first] if first else []))
+            + [a for sd in skill_dirs() for a in ("--plugin-dir", sd)] + (["--", first] if first else []))
     return env, args
 
 def _open_main(cwd, first=None, activate=True):
@@ -341,7 +341,7 @@ def cmd_tell(a):
     w["pid"] = run_headless(w["id"], w["dir"], env, ["--model", w["model"], "--resume", w["session_id"]]
                             + (["--disable-slash-commands"] if w.get("skills_off") else [])
                             + (["--plugin-dir", w["plugin_dir"]] if w.get("plugin_dir") else [])
-                            + (["--disallowedTools", ",".join(SUGGEST_DENY)] if w.get("suggest_only") else []) + ["-p", msg])
+                            + (["--disallowedTools", ",".join(SUGGEST_DENY)] if w.get("suggest_only") else []) + ["-p", "--", msg])
     w.update({"status": "working", "summary": "", "ended_at": None, "told_at": time.time()})
     save_worker(w)
     sp = os.path.join(d("sessions"), w["session_id"] + ".json")  # same session id: reopen its record
@@ -502,7 +502,7 @@ def _drop_to_worker(tid, note, files):
         if len(live) >= min(b["cap"], b["max_workers"]): return None   # full: the main agent gets it as before
         wid = do_spawn({"playbook": pb["id"], "task": task, "model": rule.get("model"), "files": "", "parent": None,
                         "dir": os.path.dirname(files[0]), "headless": True, "task_id": tid, "suggest_only": True,
-                        "suggest_how": rule.get("how")})
+                        "suggest_how": rule.get("how"), "snapshot": files})
     label = rule.get("label") or ("the " + pb.get("role", pb["id"]))
     w = get_worker(wid)
     write_json(os.path.join(d("inbox"), tid + ".json"),
@@ -512,7 +512,8 @@ def _drop_to_worker(tid, note, files):
     task_event(tid, f"Sent straight to {label} ({wid}, {model_label(w.get('model'))}, suggestions only) by the "
                     f"'{rule['name']}' drop rule; {MN()} wasn't involved.")
     one = "file" if len(files) == 1 else "files"
-    return f"Got it ({tid}). Sent to {label} (suggestions only). It won't change your {one}; see History when it's done."
+    return (f"Got it ({tid}). Sent to {label} (suggestions only). Its edit tools are off and your {one} "
+            f"{'is' if one == 'file' else 'are'} backed up, so anything it changes shows under Changes. See History when it's done.")
 
 def cmd_drop(a):
     """drop [--note "what you want done"] [--to-bob] [file...]: hand a task (files, typed text, or both) to the main
@@ -589,7 +590,7 @@ def cmd__open_chat(a):
     title = f"{w['id']} · {w.get('role')} needs you"
     script = launch_script(w["id"] + "-chat", w["dir"], env,
                            ["--resume", w["session_id"], "--model", w["model"]]   # the variadic deny list must not swallow the prompt
-                           + (["--disallowedTools", ",".join(SUGGEST_DENY)] if w.get("suggest_only") else []) + ["-n", title,
+                           + (["--disallowedTools", ",".join(SUGGEST_DENY)] if w.get("suggest_only") else []) + ["-n", title, "--",
                             "The user is here now. In 1-2 lines, say what you were doing, then ask your question."], title)
     w.update({"window_id": open_terminal(script, activate=True), "headless": False, "pid": None})
     save_worker(w)
@@ -602,6 +603,11 @@ def dev_prompt(text, log_text=None):
     with it as his first message. Returns what happened, for the caller to print."""
     refresh()
     dv = live_dev()
+    if dv and dv.get("status") not in ("idle", "working"):   # at a permission prompt typed text could answer it: leave a note
+        add_note(DN(), text, (my_session() or {}).get("name") or "someone")
+        if log_text: log_event("dev", log_text, DN(), DEV_COLOR)
+        focus_tty(dv.get("pid"))
+        return f"{DN()} is waiting on a prompt, so it's saved as a note he gets at his next step (his Terminal is in front)."
     if dv:   # typed as one line: a newline would send the message in pieces
         if not type_into_terminal(dv.get("pid"), " ".join(text.split("\n"))): die(f"{DN()} is open but his Terminal tab wasn't found.")
         focus_tty(dv.get("pid"))
@@ -617,7 +623,7 @@ def _open_dev(cwd, first=None):
     model = dev_model()
     script = launch_script("dev", cwd, {"CONDUCTOR_ROLE": "dev", "CONDUCTOR_RANK": 0, "CONDUCTOR_HOME": HOME, "CONDUCTOR_NAME": DN()},
                            ["--model", model, "-n", DN(), "--append-system-prompt-file", os.path.join(STEVE_DIR, "STEVE.md"),
-                            "--plugin-dir", os.path.join(STEVE_DIR, "plugins")] + ([first] if first else []), DN())
+                            "--plugin-dir", os.path.join(STEVE_DIR, "plugins")] + (["--", first] if first else []), DN())
     if open_terminal(script, activate=True) is None:   # a normal front window, never minimized or headless
         die("Terminal didn't open. Allow it in System Settings > Privacy & Security > Automation (let Claude Dashboard or your terminal control Terminal), then try again.")
     write_json(os.path.join(d(), DEV_STARTING), {"t": time.time(), "cwd": cwd})
@@ -680,7 +686,7 @@ def cmd_drill(a):
              + (f"work this area. Area: {area}." if area else "take the area furthest below its target.")
              + " Save state to the tracker when we finish.")
     script = launch_script("drill", folder, {"CONDUCTOR_HOME": HOME}, ["--model", model, "-n", "Technical prep"]
-                           + [a for sd in skill_dirs(only={"recruiting"}) for a in ("--plugin-dir", sd)] + [first], "Technical prep")
+                           + [a for sd in skill_dirs(only={"recruiting"}) for a in ("--plugin-dir", sd)] + ["--", first], "Technical prep")
     open_terminal(script, activate=True)
     log_event("drill", f"Technical prep drill opened on {model_label(model)}" + (f": {area}" if area else ""), "Recruiting", SOLO_COLOR)
     print(f"Opened a technical prep session ({model_label(model)}) in {short_path(folder)}" + (f" on {area}." if area else "."))
@@ -1167,10 +1173,40 @@ def claude_on_path():
             os.environ["PATH"] = dr + os.pathsep + os.environ.get("PATH", ""); return
 
 
+# What a Worker may run (security audit, 2026-12-20): its own reporting commands and read-only views. Everything else
+# (drop, dev, note, claim, tell, spawn, settings, plugins, unlock...) speaks with the user's or Bob's authority, so text
+# a Worker read in a document must never reach it.
+WORKER_COMMANDS = {"ask", "done", "progress", "guide", "tools", "playbooks", "list", "budget", "log", "locks", "overlap",
+                   "help", "json", "usage", "history", "changes", "live", "_open_chat"}
+
+def _ancestor_pids():
+    try: out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=3).stdout
+    except Exception: return set()
+    parent = {}
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0].isdigit() and f[1].isdigit(): parent[int(f[0])] = int(f[1])
+    seen, pid = set(), os.getpid()
+    while pid > 1 and pid not in seen: seen.add(pid); pid = parent.get(pid, 1)
+    return seen
+
+def caller_is_worker():
+    """True when this command runs inside a Worker: its environment says so, or a Worker's claude process is one of
+    this process's ancestors (so unsetting the environment variables doesn't get around it)."""
+    if os.environ.get("CONDUCTOR_WORKER") or os.environ.get("CONDUCTOR_ROLE") == "worker": return True
+    if (my_session() or {}).get("role") == "worker": return True
+    pids = {int(s["pid"]) for s in sessions() if s.get("role") == "worker" and str(s.get("pid") or "").isdigit()}
+    pids |= {int(w["pid"]) for w in workers() if str(w.get("pid") or "").isdigit() and w.get("status") in ("starting", "working", "idle", "needs_you")}
+    return bool(pids and (pids & _ancestor_pids()))
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     try: claude_on_path()
     except Exception: pass
-    fn = COMMANDS.get(args[0] if args else "help")
+    name = args[0] if args else "help"
+    fn = COMMANDS.get(name)
     if not fn: die(f"Unknown command '{args[0]}'. Try `conductor help`.")
+    if name not in WORKER_COMMANDS and caller_is_worker():
+        die(f"Workers can't run `conductor {name}`. Put what you found in your report and run `conductor done`; "
+            "if you truly need the user, use `conductor ask`.")
     fn(args[1:])

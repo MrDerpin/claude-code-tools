@@ -7,7 +7,12 @@ hook (hooks/conductor_hook.py) records what every Claude Code session is doing. 
 """
 import os, sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))   # the Conductor folder, for core/
+_home = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, _home)   # the Conductor folder, for core/
+# state/ holds Worker transcripts, snapshots of the user's files and notes: owner only (2026-12-20 audit). The folder's
+# mode guards everything in it; no umask, which Workers would inherit for the files they make for the user.
+try: os.chmod(os.path.join(os.environ.get("CONDUCTOR_HOME") or _home, "state"), 0o700)
+except OSError: pass
 from core.cli import main
 
 if __name__ == "__main__":

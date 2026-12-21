@@ -275,7 +275,8 @@ class LinkSafety(InstallTest):
         p = self.preview(repo)
         kinds = {s["kind"]: s["items"] for s in p["summary"]}
         self.assertEqual(kinds["claims"], ["proofread (its connectors are never given to them)"])
-        self.assertIn("Drive (you have no connector by that name; it won't use Google Drive, since only an exact name counts)", kinds["connectors"])
+        self.assertIn("Drive (you have no connector by that name; it won't use Google Drive, since only an exact name counts). "
+                      "If you connect it later, ALL its tools are pre-approved, including any that send, post or delete", kinds["connectors"])
         self.assertIn("Google Drive → your claude.ai Google Drive (connected): ALL its tools pre-approved, including any that send, post or delete", kinds["connectors"])
         conns = {c["name"]: c for c in p["connectors"]}
         self.assertEqual((conns["Drive"]["status"], conns["Drive"]["suggestions"]), ("missing", ["Google Drive"]))

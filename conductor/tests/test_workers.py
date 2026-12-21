@@ -55,7 +55,7 @@ class Spawn(ConductorTest):
         argv = call["argv"]
         self.assertEqual(argv[argv.index("--model") + 1], "claude-haiku-5-5")
         self.assertTrue(argv[argv.index("--append-system-prompt-file") + 1].endswith("playbooks/_worker-base.md"))
-        prompt = argv[argv.index("-p") + 1]
+        prompt = argv[argv.index("-p") + 2]   # -p, then -- (end of options), then the message
         self.assertIn("You are Worker w1 (Proofreader)", prompt)
         self.assertIn("check the memo", prompt)
         self.assertIn(f, prompt)
@@ -175,10 +175,10 @@ class Lifecycle(ConductorTest):
         self.assertEqual(w["status"], "working")
         argv = self.wait_for(lambda: self.calls("claude"))[0]["argv"]
         self.assertEqual(argv[argv.index("--resume") + 1], "s-w4")
-        self.assertIn("also check the footnotes", argv[argv.index("-p") + 1])
+        self.assertIn("also check the footnotes", argv[argv.index("-p") + 2])   # -p, then -- (end of options), then the message
 
     def test_tell_refuses_a_worker_still_running(self):
-        self.make_worker("w4", parent="s-main", status="working", session_id="s-w4", pid=os.getpid())
+        self.make_worker("w4", parent="s-main", status="working", session_id="s-w4", pid=self.live_pid())
         r = self.cli("tell", "w4", "x", check=False)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("still working", r.stderr)

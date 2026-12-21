@@ -8,6 +8,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 case "$HERE" in "$HOME/Desktop"*|"$HOME/Documents"*|"$HOME/Downloads"*)
   echo "Move this folder out of Desktop/Documents/Downloads first (macOS blocks background access there), e.g. to ~/Conductor."; exit 1;;
 esac
+# The folder's path goes inside double quotes in the hook command and the shell block (2026-12-20 audit)
+case "$HERE" in *'"'*|*'$'*|*'`'*|*\\*|*$'\n'*)
+  echo "This folder's path has a quote, \$, backtick, backslash or line break in it. Move it somewhere plain, e.g. ~/Conductor."; exit 1;;
+esac
 command -v claude >/dev/null || { echo "Install Claude Code first: https://code.claude.com"; exit 1; }
 command -v swiftc >/dev/null || { echo "Install the Xcode command line tools first: xcode-select --install"; exit 1; }
 
@@ -22,6 +26,7 @@ else
   echo "You already have a different program at $LINK, so it was left alone. The dashboard works anyway; to type Conductor's commands yourself, use $HERE/bin/conductor."
 fi
 [ -f "$HERE/config.json" ] || cp "$HERE/config.example.json" "$HERE/config.json"
+chmod 600 "$HERE/config.json"; mkdir -p "$HERE/state"; chmod 700 "$HERE/state"   # owner only: config has the SEC contact, state/ the transcripts
 # Remember where Claude Code is: the app starts the CLI with a short PATH that may not include it (nvm, volta, npm).
 python3 - "$HERE/config.json" "$(dirname "$(command -v claude)")" <<'PYEOF'
 import json, sys
@@ -40,7 +45,7 @@ if [ -L "$HOME/Desktop/Context" ] && { [ "$OLD_CTX" = "$HERE/context" ] || [ -f 
 elif [ -e "$HOME/Desktop/Context" ]; then
   echo "You already have a Desktop folder called Context, so it was left alone. Your Conductor context is in $HERE/context."
 else
-  ln -s "$HERE/context" "$HOME/Desktop/Context" && echo "Your Context folder is on the Desktop."
+  mkdir -p "$HOME/Desktop" && ln -s "$HERE/context" "$HOME/Desktop/Context" && echo "Your Context folder is on the Desktop."
 fi
 
 # Register the hook for every Claude Code session (idempotent; keeps your other hooks; replaces a Conductor hook that
@@ -116,11 +121,11 @@ bash "$HERE/app/build.sh" "$APP_DIR"
 echo
 echo "Done. Look for ○ in the menu bar (● = Bob open, 2● = two Workers running)."
 echo "Type claude in a new terminal to open Bob, the lead agent (command claude = plain Claude Code)."
-echo "Writing, Modeling and Slides come added: each has a folder in the Context folder on your Desktop. Drop a few samples"
+echo "Writing, Modeling, Slides and AI Check come added. The first three each have a folder in the Context folder on your Desktop. Drop a few samples"
 echo "of your own work in, then click Learn on the Context tab. Add more on the dashboard's Plugins page (Studying, Recruiting"
 echo "and Reading list use their own folders, which their windows help you set up)."
 echo "The usage budget and monthly usage alerts read the Claude Usage tool's rate_limits.json (this installer doesn't set that up:"
 echo "install Claude Usage too). Set rate_limits_path in config.json if yours lives elsewhere."
 echo "Optional, for the Word, PowerPoint, Excel and PDF scripts Workers use: pip3 install python-docx python-pptx openpyxl lxml pymupdf"
 echo "The dashboard opens a short setup window the first time: your Claude login, your name, plugins and five quick questions."
-echo "More in $HERE/QUICKSTART.md (the ? button). To remove Conductor: bash $HERE/uninstall.sh"
+echo "More in $HERE/QUICKSTART.md (the ? button). To remove Claude Dashboard: bash $HERE/uninstall.sh"

@@ -203,7 +203,7 @@ describing first.
 **Show, don't tell.** Whenever seeing would help more than reading,
 sketch it in text: a few lines of what they'd see. For the dashboard,
 a real render beats a sketch: build it and use the app's own test flags
-(`--render-header out.png` and the others in dashboard.md).
+(`--render-header out.png` and the others listed in app/README.md).
 
 **Spike to feel things out.** Agentic work is waterfall, but very, very
 fast. A quick throwaway build is often the cheapest way to learn what

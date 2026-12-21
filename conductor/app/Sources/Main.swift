@@ -1,4 +1,4 @@
-// Entry point, plus the command-line test flags (--render-*, --menubar-test and others; see dashboard.md).
+// Entry point, plus the command-line test flags (--render-*, --menubar-test and others; listed in app/README.md).
 // Part of Claude Dashboard (app/Sources/); build with `bash app/build.sh`.
 import AppKit
 import SwiftUI

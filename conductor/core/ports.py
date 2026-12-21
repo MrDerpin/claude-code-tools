@@ -149,7 +149,7 @@ def tool_list(tdir, names=None):
         path = os.path.join(tdir, name)
         try:
             with open(path) as f: doc = ast.get_docstring(ast.parse(f.read())) or ""
-        except (OSError, SyntaxError, ValueError): doc = ""
+        except (OSError, SyntaxError, ValueError, RecursionError, MemoryError): doc = ""   # a crafted file must not break the preview
         out.append((path, doc.strip().splitlines()[0] if doc.strip() else name))
     return out
 

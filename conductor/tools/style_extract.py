@@ -274,7 +274,7 @@ def xlsx_parts(path):
             couldnt_open(path, "not a zip file")
         fonts, xf_font = [], []
         if "xl/styles.xml" in names:
-            st = etree.fromstring(z.read("xl/styles.xml"))
+            st = etree.fromstring(z.read("xl/styles.xml"), etree.XMLParser(resolve_entities=False, no_network=True))
             for f in st.iterfind(f"{X}fonts/{X}font"):
                 name, sz, b = f.find(X + "name"), f.find(X + "sz"), f.find(X + "b")
                 fonts.append((name.get("val") if name is not None else None,
@@ -293,7 +293,7 @@ def xlsx_cells(path):
     with zipfile.ZipFile(path) as z:
         for sh in sheets:
             with z.open(sh) as fh:
-                for _, el in etree.iterparse(fh, tag=X + "c"):
+                for _, el in etree.iterparse(fh, tag=X + "c", resolve_entities=False, no_network=True):
                     if el.find(X + "v") is not None or el.find(X + "is") is not None:
                         s = int(el.get("s") or 0)
                         fi = xf_font[s] if s < len(xf_font) else 0

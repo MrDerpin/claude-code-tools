@@ -17,6 +17,24 @@ P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 SKIP_PH = {"sldNum", "dt", "ftr", "hdr", "sldImg"}
+MAX_PART = 50 * 1024 * 1024   # bytes, uncompressed, per XML part
+MAX_TOTAL = 200 * 1024 * 1024
+
+
+def read_part(z, name, budget=[MAX_TOTAL]):
+    """One XML part, refused when it's huge (a zip bomb) or declares entities (Apple's python3 3.9 has no
+    billion-laughs guard). Real PowerPoint parts never have a DOCTYPE. (Security audit, 2026-12-20.)"""
+    size = z.getinfo(name).file_size
+    if size > MAX_PART or size > budget[0]:
+        raise ValueError("a part of this file is too large to be a real slide (%s)" % name)
+    budget[0] -= size
+    data = z.read(name)
+    if len(data) > MAX_PART:
+        raise ValueError("a part of this file is too large to be a real slide (%s)" % name)
+    head = data[:4096].lower()
+    if b"<!doctype" in head or b"<!entity" in data.lower():
+        raise ValueError("this file declares XML entities, which real PowerPoint files never do")
+    return data
 
 
 def rels(z, part):
@@ -27,7 +45,7 @@ def rels(z, part):
     if path not in z.namelist():
         return {}
     out = {}
-    for r in ET.fromstring(z.read(path)).iter(REL + "Relationship"):
+    for r in ET.fromstring(read_part(z, path)).iter(REL + "Relationship"):
         if r.get("TargetMode") == "External":
             continue
         t = r.get("Target", "")
@@ -62,7 +80,7 @@ def slide_parts(z):
     """Slide part paths in the deck's own order (presentation.xml), falling back to slideN numbering."""
     try:
         pr = rels(z, "ppt/presentation.xml")
-        root = ET.fromstring(z.read("ppt/presentation.xml"))
+        root = ET.fromstring(read_part(z, "ppt/presentation.xml"))
         order = [pr[s.get(R + "id")][1] for s in root.iter(P + "sldId") if s.get(R + "id") in pr]
         if order:
             return order
@@ -82,11 +100,11 @@ def main():
         z = zipfile.ZipFile(args[0])
         out = []
         for part in slide_parts(z):
-            block = paragraphs(z.read(part))
+            block = paragraphs(read_part(z, part))
             if notes:
                 for typ, target in rels(z, part).values():
                     if typ.endswith("/notesSlide") and target in z.namelist():
-                        block += paragraphs(z.read(target))
+                        block += paragraphs(read_part(z, target))
             if block:
                 out.append("\n".join(block))
     except Exception as e:   # damaged zip, missing part, bad XML, encrypted member...

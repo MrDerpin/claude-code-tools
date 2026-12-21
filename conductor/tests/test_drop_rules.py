@@ -34,7 +34,7 @@ class DropRules(ConductorTest):
         self.assertIn("haiku", w["model"])
         argv = self.wait_for(self.worker_call)["argv"]
         self.assertEqual(argv[argv.index("--disallowedTools") + 1], "Edit,Write,MultiEdit,NotebookEdit")
-        prompt = argv[argv.index("-p") + 1]
+        prompt = argv[argv.index("-p") + 2]   # -p, then -- (end of options), then the message
         self.assertIn("Suggestions only: don't edit, create or move any file except your report.", prompt)
         self.assertIn("concise, brief suggestions", prompt)
         self.assertNotIn("Files in scope", prompt)
@@ -43,7 +43,7 @@ class DropRules(ConductorTest):
         self.assertFalse(os.path.exists(self.path("run", "main.sh")))
         t = self.read("inbox", "t1")
         self.assertEqual((t["to"], t["delivered"], t["route"]["playbook"], t["route"]["worker"]), ("worker", True, "proofread", "w1"))
-        self.assertIn("Sent to the Proofreader (suggestions only). It won't change your file", r.stdout)
+        self.assertIn("Sent to the Proofreader (suggestions only). Its edit tools are off and your file is backed up", r.stdout)
 
     def test_history_records_the_routed_drop(self):
         self.drop("--note", "proofread", self.docx)

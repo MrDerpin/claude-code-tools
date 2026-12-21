@@ -142,6 +142,8 @@ def describe(m, spec=None):
         head += ": no tools pre-approved" if not tools else f": only {', '.join(tools)} pre-approved"
     elif m["connector"] or m["status"] == "unknown":   # (2026-12-19 audit: say plainly what a bare name grants)
         head += ": ALL its tools pre-approved, including any that send, post or delete"
+    else:   # not connected yet: connecting it later grants the same, with no new warning (2026-12-20 audit)
+        head += ". If you connect it later, ALL its tools are pre-approved, including any that send, post or delete"
     if (spec or {}).get("deny"): head += f"; never {', '.join(spec['deny'])}"
     return head
 
