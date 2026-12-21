@@ -69,12 +69,15 @@ struct ClawdView: View {
     var frame: Int = 0
     var body: some View {
         Canvas { ctx, _ in
+            // One path filled once: filling each cell separately left seams, and with a see-through
+            // color (idle gray) the overlaps drew darker, so the figure looked crossed with grid lines.
+            var path = Path()
             for (r, cols) in Clawd.rows(frame: frame).enumerated() {
                 for c in cols {
-                    ctx.fill(Path(CGRect(x: CGFloat(c) * px, y: CGFloat(r) * px * 2, width: px + 0.3, height: px * 2 + 0.3)),
-                             with: .color(color))
+                    path.addRect(CGRect(x: CGFloat(c) * px, y: CGFloat(r) * px * 2, width: px, height: px * 2))
                 }
             }
+            ctx.fill(path, with: .color(color))
         }
         .frame(width: CGFloat(Clawd.width) * px, height: CGFloat(Clawd.height) * px * 2)
     }
@@ -93,12 +96,15 @@ func renderIcon(size: CGFloat, bgColor: NSColor? = nil, fgColor: NSColor? = nil)
     let w = px * CGFloat(Clawd.width), h = px * 2 * CGFloat(Clawd.height)
     let ox = (size - w) / 2, oy = (size - h) / 2
     (fgColor ?? NSColor(srgbRed: 0xD4/255.0, green: 0xA7/255.0, blue: 0x2C/255.0, alpha: 1)).setFill()   // gold #D4A72C
+    let figure = NSBezierPath()   // one path filled once, so cells meet without seams
     for (r, cols) in Clawd.rows(frame: 0).enumerated() {
         for c in cols {
             // AppKit's origin is bottom-left, so flip rows
-            NSRect(x: ox + CGFloat(c) * px, y: oy + h - CGFloat(r + 1) * px * 2, width: px + 0.5, height: px * 2 + 0.5).fill()
+            figure.appendRect(NSRect(x: ox + CGFloat(c) * px, y: oy + h - CGFloat(r + 1) * px * 2, width: px, height: px * 2))
         }
     }
+    figure.windingRule = .nonZero
+    figure.fill()
     img.unlockFocus()
     return img
 }
